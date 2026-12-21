@@ -43,9 +43,21 @@ Email: email użytkownika Orbit
 Hasło: hasło użytkownika Orbit
 ```
 
-Jeśli Orbit działa na innym komputerze, użyj adresu osiągalnego z sieci LAN, np. `http://192.168.1.50:5001`. Następnie przejdź do **Docker i Kontenery** i kliknij **Połącz i odśwież**.
+Jeśli Orbit działa na innym komputerze, użyj adresu osiągalnego z sieci LAN, np. adresu hosta podanego przez administratora. Następnie przejdź do **Docker i Kontenery** i kliknij **Połącz i odśwież**.
 
 Przycisk **Panel web ↗** otwiera pełny Orbit Control w domyślnej przeglądarce. Przycisk **Otwórz usługę ↗** działa dla kontenerów z wystawionym portem HTTP.
+
+## Certyfikat TLS z lokalnego CA
+
+W widoku ustawień zapisz URL lokalnego CA oraz ścieżkę jego certyfikatu głównego. Wartości niesekretne są przechowywane lokalnie w `%LOCALAPPDATA%\HomelabControlCenter\settings.json`; hasła i tokeny nie są do niego zapisywane.
+
+Po zainstalowaniu Smallstep CLI utwórz certyfikat poleceniem:
+
+```powershell
+.\scripts\New-LocalTlsCertificate.ps1 -DnsName localhost
+```
+
+Skrypt odczytuje URL CA i ścieżkę certyfikatu głównego z ustawień. Opcjonalne `-CaUrl` i `-CaPath` pozwalają je jednorazowo nadpisać. Klucz prywatny pozostaje w lokalnym katalogu użytkownika.
 
 ## Budowanie wersji produkcyjnej
 

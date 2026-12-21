@@ -35,7 +35,7 @@ namespace HomelabControlCenter
         private ServerNode? _selectedServer;
         private SshClient? _sshClient;
         private readonly OrbitApiClient _orbitApi = new OrbitApiClient();
-        private string _currentMobileAuthToken = "DEVLAB_AUTH_DEFAULT_000000";
+        private string _currentMobileAuthToken = string.Empty;
 
         public MainWindow()
         {
@@ -46,7 +46,17 @@ namespace HomelabControlCenter
             ServerItemsControl.ItemsSource = Servers;
             OrbitContainersControl.ItemsSource = OrbitContainers;
 
+            LoadSettings();
             GenerateNewAuthToken();
+        }
+
+        private void LoadSettings()
+        {
+            AppSettings settings = AppSettingsStore.Load();
+            TxtOrbitApiUrl.Text = settings.OrbitApiUrl;
+            TxtCaUrl.Text = settings.CaUrl;
+            TxtCaPath.Text = settings.CaPath;
+            _orbitApi.Configure(settings.OrbitApiUrl);
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -178,8 +188,21 @@ namespace HomelabControlCenter
 
         private void BtnSaveSettings_Click(object sender, RoutedEventArgs e)
         {
-            _orbitApi.Configure(TxtOrbitApiUrl.Text);
-            System.Windows.MessageBox.Show("Ustawienia aplikacji zostały pomyślnie zapisane!", "DevLab CC");
+            try
+            {
+                _orbitApi.Configure(TxtOrbitApiUrl.Text);
+                AppSettingsStore.Save(new AppSettings
+                {
+                    OrbitApiUrl = _orbitApi.BaseUrl,
+                    CaUrl = TxtCaUrl.Text.Trim(),
+                    CaPath = TxtCaPath.Text.Trim()
+                });
+                System.Windows.MessageBox.Show("Ustawienia aplikacji zostały pomyślnie zapisane!", "DevLab CC");
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show("Nie udało się zapisać ustawień: " + ex.Message, "DevLab CC");
+            }
         }
 
         private void OrbitOpenWeb_Click(object sender, RoutedEventArgs e)
@@ -749,7 +772,7 @@ namespace HomelabControlCenter
         {
             if (!TryParseNetwork(TxtScanSubnet.Text.Trim(), out uint networkAddress, out uint broadcastAddress, out int prefixLength))
             {
-                System.Windows.MessageBox.Show("Podaj poprawną podsieć, np. 192.168.1.0/24.", "Nieprawidłowa podsieć", MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show("Podaj poprawną podsieć, np. 192.0.2.0/24.", "Nieprawidłowa podsieć", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -946,7 +969,7 @@ namespace HomelabControlCenter
 
         private async void BtnToolTcpPortScan_Click(object sender, RoutedEventArgs e)
         {
-            string targetIp = ShowDevLabInput("Skaner Portów TCP", "Podaj adres IP hosta:", "192.168.1.1");
+            string targetIp = ShowDevLabInput("Skaner Portów TCP", "Podaj adres IP hosta:");
             if (string.IsNullOrWhiteSpace(targetIp)) return;
 
             TxtNetworkScanOutput.Text = "[TCP SCAN] Skanowanie portów na " + targetIp + "...\n\n";

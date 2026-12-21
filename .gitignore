@@ -4,4 +4,7 @@ obj/
 *.user
 *.suo
 artifacts/
+*.crt
+*.key
+*.pem
 .vs/

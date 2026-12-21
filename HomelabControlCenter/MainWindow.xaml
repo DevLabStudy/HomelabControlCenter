@@ -161,7 +161,7 @@
                         <ui:Button Content="← Powrót do listy" Appearance="Secondary" Click="BtnBackToDashboard_Click" Margin="0,0,15,0" VerticalAlignment="Center"/>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="TxtSelectedServerName" Text="Proxmox VE" Foreground="White" FontSize="22" FontWeight="Bold"/>
-                            <TextBlock x:Name="TxtSelectedServerIp" Text="IP: 192.168.1.100" Foreground="#00A3FF" FontSize="13"/>
+                            <TextBlock x:Name="TxtSelectedServerIp" Text="Wybierz serwer z listy" Foreground="#00A3FF" FontSize="13"/>
                         </StackPanel>
                     </DockPanel>
 
@@ -238,7 +238,7 @@
                                 </Grid.ColumnDefinitions>
 
                                 <TextBlock Text="Podsieć LAN:" Foreground="#8A94A6" VerticalAlignment="Center" FontSize="12"/>
-                                <TextBox x:Name="TxtScanSubnet" Grid.Column="1" Text="" ToolTip="Format: 192.168.1.0/24" Background="#101726" Foreground="White" Padding="8,6" VerticalAlignment="Center"/>
+                                <TextBox x:Name="TxtScanSubnet" Grid.Column="1" Text="" ToolTip="Format: 192.0.2.0/24" Background="#101726" Foreground="White" Padding="8,6" VerticalAlignment="Center"/>
 
                                 <TextBlock Text="Porty:" Grid.Column="3" Foreground="#8A94A6" VerticalAlignment="Center" FontSize="12"/>
                                 <TextBox x:Name="TxtScanPorts" Grid.Column="4" Text="22, 80, 443, 8006, 3389" Background="#101726" Foreground="White" Padding="8,6" VerticalAlignment="Center"/>
@@ -403,6 +403,11 @@
                                     <TextBox x:Name="TxtOrbitEmail" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,10" BorderBrush="#162032"/>
                                     <TextBlock Text="Hasło Orbit:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>
                                     <PasswordBox x:Name="TxtOrbitPassword" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,20" BorderBrush="#162032"/>
+
+                                    <TextBlock Text="Adres URL lokalnego CA:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="TxtCaUrl" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,10" BorderBrush="#162032"/>
+                                    <TextBlock Text="Ścieżka certyfikatu głównego CA:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="TxtCaPath" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,20" BorderBrush="#162032"/>
                                     
                                     <ui:Button Content="Zapisz Ustawienia" Appearance="Primary" Background="#FF5500" BorderBrush="#FF5500" HorizontalAlignment="Stretch" Padding="0,10" Click="BtnSaveSettings_Click"/>
                                 </StackPanel>
@@ -418,7 +423,7 @@
                                         <Canvas x:Name="QrCanvas" Width="180" Height="180" Background="White"/>
                                     </Border>
 
-                                    <TextBlock x:Name="TxtQrTokenDisplay" Text="DEVLAB_AUTH_TOKEN..." Foreground="#00A3FF" FontSize="11" FontWeight="Bold" TextAlignment="Center" Margin="0,0,0,15"/>
+                                    <TextBlock x:Name="TxtQrTokenDisplay" Text="Token zostanie wygenerowany lokalnie" Foreground="#00A3FF" FontSize="11" FontWeight="Bold" TextAlignment="Center" Margin="0,0,0,15"/>
 
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                         <ui:Button Content="Generuj Nowy Token" Appearance="Primary" Background="#FF5500" BorderBrush="#FF5500" Click="BtnGenerateQr_Click" Margin="0,0,10,0" Padding="14,8"/>
