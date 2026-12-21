@@ -35,24 +35,46 @@ Jeśli Rider zgłosi konflikt lokalnych zmian, najpierw wykonaj commit albo uży
 
 ## Konfiguracja Orbit
 
-W aplikacji otwórz **Ustawienia i Parowanie QR** i wpisz:
+W aplikacji otwórz **Ustawienia i Parowanie QR** i wpisz adres Orbit API:
 
 ```text
 Adres API: http://localhost:5001
-Email: email użytkownika Orbit
-Hasło: hasło użytkownika Orbit
 ```
 
-Jeśli Orbit działa na innym komputerze, użyj adresu osiągalnego z sieci LAN, np. `http://192.168.1.50:5001`. Następnie przejdź do **Docker i Kontenery** i kliknij **Połącz i odśwież**.
+Domyślny adres działa, gdy Orbit jest uruchomiony na tym samym komputerze. Dla serwera w LAN wpisz jego osiągalny adres. Ustawienia adresu i wybranego certyfikatu są zapisywane lokalnie w `%LOCALAPPDATA%\HomelabControlCenter\orbit-settings.json`; hasło i token API nie są tam zapisywane. Dane logowania wpisz przy połączeniu. Następnie przejdź do **Docker i Kontenery** i kliknij **Połącz i odśwież**.
 
 Przycisk **Panel web ↗** otwiera pełny Orbit Control w domyślnej przeglądarce. Przycisk **Otwórz usługę ↗** działa dla kontenerów z wystawionym portem HTTP.
 
+## HTTPS i lokalne certyfikaty
+
+Klient używa standardowej walidacji TLS .NET. Nie wyłącza sprawdzania certyfikatu. Dla HTTPS z prywatnym CA możesz wskazać publiczny certyfikat CA (`.cer`, `.crt` lub `.pem`) w ustawieniach aplikacji. Aplikacja ufa wtedy temu CA dla połączenia Orbit, ale nadal sprawdza łańcuch, ważność certyfikatu, przeznaczenie serwera TLS i zgodność nazwy hosta z certyfikatem. Bez wskazania pliku obowiązuje zaufanie systemu Windows.
+
+Na Windows PowerShell wygeneruj prywatny CA i certyfikat serwera:
+
+```powershell
+.\scripts\New-LocalTlsCertificate.ps1 `
+  -DnsName "orbit.home.arpa" `
+  -IPAddress "192.168.1.50" `
+  -OutputDirectory ".\certificates"
+```
+
+W razie potrzeby zmień nazwę DNS i IP na używane w swojej sieci. Nazwa wpisana w adresie API musi znajdować się w SAN certyfikatu, np. użyj `https://orbit.home.arpa:PORT`, jeżeli wygenerowano certyfikat z `-DnsName "orbit.home.arpa"`. Skrypt tworzy publiczny `homelab-local-ca.cer` i `homelab-server.pfx`; PFX zawiera klucz serwera i jest chroniony hasłem podanym przy uruchomieniu. Skonfiguruj Orbit, aby używał tego PFX. Prywatny klucz CA pozostaje nieeksportowalny w magazynie bieżącego użytkownika — nie udostępniaj go ani pliku PFX.
+
+W aplikacji wpisz adres `https://...`, wybierz `homelab-local-ca.cer` w polu **Zaufany certyfikat CA** i zapisz ustawienia. Alternatywnie zaimportuj publiczny plik CA do zaufanych certyfikatów Windows, a pole CA pozostaw puste:
+
+1. Uruchom `certmgr.msc` (magazyn bieżącego użytkownika).
+2. Otwórz **Zaufane główne urzędy certyfikacji → Certyfikaty**, wybierz **Wszystkie zadania → Importuj** i wskaż `homelab-local-ca.cer`.
+3. Potwierdź magazyn **Zaufane główne urzędy certyfikacji**. Import do komputera lokalnego przez `certlm.msc` wymaga uprawnień administratora.
+
+Importuj wyłącznie publiczny plik `.cer`, nigdy PFX. Błąd nazwy hosta oznacza, że adres API nie pasuje do SAN certyfikatu; błąd łańcucha oznacza, że CA nie jest zaufany lub nie został poprawnie skonfigurowany. Nie usuwaj tych kontroli ani nie używaj obejścia akceptującego dowolny certyfikat. HTTP nie szyfruje komunikacji — do połączeń przez LAN używaj HTTPS.
+
 ## Budowanie wersji produkcyjnej
 
-W terminalu Ridera lub PowerShell:
+W terminalu Ridera lub PowerShell z .NET SDK 10:
 
 ```powershell
 dotnet restore
+dotnet build HomelabControlCenter.sln -c Release
 dotnet publish HomelabControlCenter.sln -c Release -r win-x64 --self-contained true
 ```
 

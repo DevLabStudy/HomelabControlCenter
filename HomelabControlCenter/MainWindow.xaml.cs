@@ -10,12 +10,14 @@ using System.Net.Sockets;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Microsoft.Win32;
 
 // Jawne aliasy eliminujące konflikt między WPF a WPF-UI oraz System
 using WpfTextBox = System.Windows.Controls.TextBox;
@@ -35,12 +37,13 @@ namespace HomelabControlCenter
         private ServerNode? _selectedServer;
         private SshClient? _sshClient;
         private readonly OrbitApiClient _orbitApi = new OrbitApiClient();
-        private string _currentMobileAuthToken = "DEVLAB_AUTH_DEFAULT_000000";
+        private string _currentMobileAuthToken = string.Empty;
 
         public MainWindow()
         {
             InitializeComponent();
             ApplicationThemeManager.Apply(ApplicationTheme.Dark);
+            Closed += (_, _) => _orbitApi.Dispose();
 
             Servers = new ObservableCollection<ServerNode>();
             ServerItemsControl.ItemsSource = Servers;
@@ -51,6 +54,8 @@ namespace HomelabControlCenter
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
+            LoadOrbitSettings();
+
             if (TryDetectLocalNetwork(out string network, out int prefixLength, out string localAddress))
             {
                 TxtScanSubnet.Text = network + "/" + prefixLength;
@@ -178,15 +183,75 @@ namespace HomelabControlCenter
 
         private void BtnSaveSettings_Click(object sender, RoutedEventArgs e)
         {
-            _orbitApi.Configure(TxtOrbitApiUrl.Text);
-            System.Windows.MessageBox.Show("Ustawienia aplikacji zostały pomyślnie zapisane!", "DevLab CC");
+            try
+            {
+                ConfigureOrbitClient();
+                string settingsDirectory = Path.GetDirectoryName(OrbitSettingsPath)!;
+                Directory.CreateDirectory(settingsDirectory);
+                File.WriteAllText(OrbitSettingsPath, JsonSerializer.Serialize(new OrbitAppSettings
+                {
+                    ApiUrl = TxtOrbitApiUrl.Text.Trim(),
+                    TrustedCertificatePath = TxtOrbitCertificatePath.Text.Trim()
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                System.Windows.MessageBox.Show("Ustawienia aplikacji zostały pomyślnie zapisane!", "DevLab CC");
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show("Nie udało się zapisać ustawień Orbit: " + ex.Message, "Orbit");
+            }
+        }
+
+        private void BtnSelectOrbitCertificate_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Wybierz zaufany certyfikat CA",
+                Filter = "Certyfikaty CA (*.cer;*.crt;*.pem)|*.cer;*.crt;*.pem|Wszystkie pliki (*.*)|*.*",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) == true)
+                TxtOrbitCertificatePath.Text = dialog.FileName;
+        }
+
+        private void BtnClearOrbitCertificate_Click(object sender, RoutedEventArgs e) =>
+            TxtOrbitCertificatePath.Clear();
+
+        private static string OrbitSettingsPath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "HomelabControlCenter",
+            "orbit-settings.json");
+
+        private void LoadOrbitSettings()
+        {
+            if (!File.Exists(OrbitSettingsPath))
+                return;
+
+            try
+            {
+                var settings = JsonSerializer.Deserialize<OrbitAppSettings>(File.ReadAllText(OrbitSettingsPath))
+                    ?? throw new InvalidOperationException("Plik ustawień Orbit jest pusty lub nieprawidłowy.");
+                if (!string.IsNullOrWhiteSpace(settings.ApiUrl))
+                    TxtOrbitApiUrl.Text = settings.ApiUrl;
+                TxtOrbitCertificatePath.Text = settings.TrustedCertificatePath ?? string.Empty;
+                ConfigureOrbitClient();
+            }
+            catch (Exception ex)
+            {
+                TxtOrbitStatus.Text = "Błąd ustawień Orbit";
+                System.Windows.MessageBox.Show("Nie udało się wczytać ustawień Orbit: " + ex.Message, "Orbit");
+            }
+        }
+
+        private void ConfigureOrbitClient()
+        {
+            _orbitApi.Configure(TxtOrbitApiUrl.Text, TxtOrbitCertificatePath.Text);
         }
 
         private void OrbitOpenWeb_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                _orbitApi.Configure(TxtOrbitApiUrl.Text);
+                ConfigureOrbitClient();
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = _orbitApi.BaseUrl,
@@ -226,7 +291,7 @@ namespace HomelabControlCenter
             try
             {
                 TxtOrbitStatus.Text = "Łączenie...";
-                _orbitApi.Configure(TxtOrbitApiUrl.Text);
+                ConfigureOrbitClient();
                 await _orbitApi.LoginAsync(TxtOrbitEmail.Text.Trim(), TxtOrbitPassword.Password);
                 await RefreshOrbitContainersAsync();
                 TxtOrbitStatus.Text = $"Połączono • {OrbitContainers.Count} kont.";
@@ -999,6 +1064,12 @@ namespace HomelabControlCenter
         }
 
         private void BtnClearToolOutput_Click(object sender, RoutedEventArgs e) => TxtNetworkScanOutput.Text = "Wyczyszczono.\n";
+
+        private sealed class OrbitAppSettings
+        {
+            public string ApiUrl { get; set; } = string.Empty;
+            public string? TrustedCertificatePath { get; set; }
+        }
     }
 
     public class ServerNode
