@@ -15,6 +15,10 @@
   - otwieranie wystawionej usługi w nowej karcie przeglądarki,
   - przycisk przejścia do pełnego panelu web Orbit,
 - ustawienia połączenia Orbit i parowanie mobilne QR,
+- trwała lista hostów bez haseł, auto-odświeżanie, ping i filtry statusu,
+- powiadomienia toast, log zdarzeń i zasobnik systemowy,
+- autostart z Windows, import/eksport JSON bez sekretów,
+- lokalny HTTPS API i bezpieczne parowanie przez prawdziwy kod QR,
 - gotowy skrypt instalatora Inno Setup.
 
 ## Wymagania
@@ -85,17 +89,18 @@ HomelabControlCenter\bin\Release\net10.0-windows\win-x64\publish
 
 ## Instalator Inno Setup
 
-1. Zainstaluj Inno Setup z `https://jrsoftware.org/isinfo.php`.
-2. Wykonaj polecenie `dotnet publish` z poprzedniej sekcji.
-3. Otwórz `OrbitSetup.iss` w Inno Setup.
-4. Kliknij **Build → Compile**.
-5. Instalator powstanie w `artifacts\installer\HomelabControlCenter-Setup.exe`.
-
-Można też wskazać własny katalog publikacji:
+1. Zainstaluj Inno Setup 6/7.
+2. Uruchom z katalogu projektu:
 
 ```powershell
-iscc.exe /DSourceDir="C:\sciezka\do\publish" OrbitSetup.iss
+.\build-installer.ps1
 ```
+
+Skrypt publikuje Release `win-x64`, znajduje `ISCC.exe` w `PATH` i typowych folderach Inno Setup oraz kompiluje `artifacts\installer\HomelabControlCenter-v1.1.0-win-x64-Setup.exe`. Definicja instalatora znajduje się w `installer\HomelabControlCenter.iss`. Instalacja tworzy wpis w **Aplikacje**, skrót w Menu Start, opcjonalny skrót na Pulpicie i deinstalator `unins000.exe`.
+
+## Aplikacja mobilna
+
+Pełny opis formatu QR, parowania, TLS, endpointów i WebSocket znajduje się w [`docs/MOBILE_PROTOCOL.md`](docs/MOBILE_PROTOCOL.md).
 
 ## Repozytoria
 

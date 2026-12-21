@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Management;
@@ -15,12 +16,18 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
+using QRCoder;
 
 // Jawne aliasy eliminujące konflikt między WPF a WPF-UI oraz System
 using WpfTextBox = System.Windows.Controls.TextBox;
+using WpfTextBlock = System.Windows.Controls.TextBlock;
 using WpfComboBox = System.Windows.Controls.ComboBox;
 using WpfComboBoxItem = System.Windows.Controls.ComboBoxItem;
 using Renci.SshNet;
@@ -32,29 +39,56 @@ namespace HomelabControlCenter
 {
     public partial class MainWindow : FluentWindow
     {
-        public ObservableCollection<ServerNode> Servers { get; set; }
+        public ObservableCollection<ServerNode> Servers { get; }
         public ObservableCollection<OrbitContainer> OrbitContainers { get; } = new ObservableCollection<OrbitContainer>();
+        public ObservableCollection<PairedMobileDevice> PairedDevices { get; } = new();
         private ServerNode? _selectedServer;
         private SshClient? _sshClient;
         private readonly OrbitApiClient _orbitApi = new OrbitApiClient();
-        private string _currentMobileAuthToken = string.Empty;
+        private readonly ConfigurationStore _configurationStore = new();
+        private readonly EventLogService _eventLog = new();
+        private readonly WindowsIntegrationService _windowsIntegration = new();
+        private readonly SemaphoreSlim _refreshLock = new(1, 1);
+        private readonly DispatcherTimer _refreshTimer = new();
+        private MobileApiService _mobileApi = null!;
+        private AppConfiguration _configuration = new();
+        private ICollectionView? _serversView;
+        private ICollectionView? _servicesView;
+        private DateTime _nextRefreshAt;
+        private bool _isRefreshing;
+        private bool _exitRequested;
+        private string _currentPairingJson = string.Empty;
 
         public MainWindow()
         {
             InitializeComponent();
             ApplicationThemeManager.Apply(ApplicationTheme.Dark);
-            Closed += (_, _) => _orbitApi.Dispose();
 
             Servers = new ObservableCollection<ServerNode>();
-            ServerItemsControl.ItemsSource = Servers;
-            OrbitContainersControl.ItemsSource = OrbitContainers;
+            _serversView = CollectionViewSource.GetDefaultView(Servers);
+            _serversView.Filter = FilterServer;
+            ServerItemsControl.ItemsSource = _serversView;
+            _servicesView = CollectionViewSource.GetDefaultView(OrbitContainers);
+            _servicesView.Filter = FilterService;
+            OrbitContainersControl.ItemsSource = _servicesView;
+            PairedDevicesControl.ItemsSource = PairedDevices;
+            EventLogControl.ItemsSource = _eventLog.Entries;
 
-            GenerateNewAuthToken();
+            _mobileApi = new MobileApiService(
+                GetMobileHosts,
+                GetMobileServices,
+                GetMobileEvents);
+            _mobileApi.DevicesChanged += OnPairedDevicesChanged;
+            _refreshTimer.Interval = TimeSpan.FromSeconds(1);
+            _refreshTimer.Tick += RefreshTimer_Tick;
+            Closing += MainWindow_Closing;
+            Closed += MainWindow_Closed;
         }
 
-        private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            LoadOrbitSettings();
+            _windowsIntegration.InitializeTray(ShowFromTray, ExitApplication);
+            await LoadApplicationSettingsAsync();
 
             if (TryDetectLocalNetwork(out string network, out int prefixLength, out string localAddress))
             {
@@ -65,6 +99,12 @@ namespace HomelabControlCenter
             {
                 TxtDetectedNetwork.Text = "Nie wykryto aktywnej sieci IPv4";
             }
+
+            LogEvent("INFO", "Aplikacja uruchomiona.");
+            StartRefreshTimer();
+            await RefreshStatusesAsync();
+            if (_configuration.Mobile.Enabled)
+                await StartMobileApiAsync();
         }
 
         private string ShowDevLabInput(string title, string prompt, string defaultValue = "")
@@ -78,85 +118,447 @@ namespace HomelabControlCenter
             return string.Empty;
         }
 
-        private void GenerateNewAuthToken()
+        private void LogEvent(string level, string message)
         {
-            byte[] bytes = new byte[16];
-            using (var rng = RandomNumberGenerator.Create())
+            Dispatcher.BeginInvoke(() =>
             {
-                rng.GetBytes(bytes);
-            }
-            string tokenHex = BitConverter.ToString(bytes).Replace("-", "").ToLower();
-            _currentMobileAuthToken = "DEVLAB_HOMELAB_SECURE_" + tokenHex;
-
-            if (TxtQrTokenDisplay != null)
-            {
-                TxtQrTokenDisplay.Text = _currentMobileAuthToken;
-            }
-
-            DrawQrMatrix(_currentMobileAuthToken);
+                _eventLog.Add(level, message);
+                if (_mobileApi?.IsRunning == true)
+                {
+                    _ = _mobileApi.BroadcastEventAsync(new MobileEvent(
+                        DateTimeOffset.Now, level, message));
+                }
+            });
         }
 
-        private void DrawQrMatrix(string content)
+        private void ShowToast(string title, string message, bool isError = false)
         {
-            if (QrCanvas == null) return;
-            QrCanvas.Children.Clear();
+            if (ToastHost == null)
+                return;
 
-            int size = 25;
-            double pixelSize = QrCanvas.Width / size;
-
-            int seed = content.GetHashCode();
-            Random rnd = new Random(seed);
-
-            DrawFinderPattern(0, 0, pixelSize);
-            DrawFinderPattern(size - 7, 0, pixelSize);
-            DrawFinderPattern(0, size - 7, pixelSize);
-
-            for (int x = 0; x < size; x++)
+            var accent = new SolidColorBrush(
+                (Color)ColorConverter.ConvertFromString(isError ? "#FF5A67" : "#FF5500"));
+            var toast = new Border
             {
-                for (int y = 0; y < size; y++)
+                Width = 360,
+                Margin = new Thickness(0, 8, 0, 0),
+                Padding = new Thickness(16),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#121B29")),
+                BorderBrush = accent,
+                BorderThickness = new Thickness(1),
+                RenderTransform = new TranslateTransform(32, 0),
+                Child = new StackPanel
                 {
-                    if ((x < 8 && y < 8) || (x >= size - 7 && y < 8) || (x < 8 && y >= size - 7))
-                        continue;
-
-                    if (rnd.Next(2) == 1)
+                    Children =
                     {
-                        System.Windows.Shapes.Rectangle rect = new System.Windows.Shapes.Rectangle
+                        new WpfTextBlock
                         {
-                            Width = pixelSize,
-                            Height = pixelSize,
-                            Fill = Brushes.Black
-                        };
-                        System.Windows.Controls.Canvas.SetLeft(rect, x * pixelSize);
-                        System.Windows.Controls.Canvas.SetTop(rect, y * pixelSize);
-                        QrCanvas.Children.Add(rect);
+                            Text = title,
+                            Foreground = Brushes.White,
+                            FontSize = 14,
+                            FontWeight = FontWeights.Bold
+                        },
+                        new WpfTextBlock
+                        {
+                            Text = message,
+                            Foreground = new SolidColorBrush(
+                                (Color)ColorConverter.ConvertFromString("#A7B1C2")),
+                            FontSize = 12,
+                            TextWrapping = TextWrapping.Wrap,
+                            Margin = new Thickness(0, 4, 0, 0)
+                        }
                     }
                 }
+            };
+            ToastHost.Children.Add(toast);
+            toast.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1,
+                TimeSpan.FromMilliseconds(180)));
+            ((TranslateTransform)toast.RenderTransform).BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(32, 0, TimeSpan.FromMilliseconds(180))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180));
+                fade.Completed += (_, _) => ToastHost.Children.Remove(toast);
+                toast.BeginAnimation(UIElement.OpacityProperty, fade);
+            };
+            timer.Start();
+        }
+
+        private bool FilterServer(object value)
+        {
+            if (value is not ServerNode server)
+                return false;
+            string query = TxtHostSearch?.Text.Trim() ?? string.Empty;
+            bool matchesText = string.IsNullOrWhiteSpace(query) ||
+                server.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                server.IpAddress.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                server.Type.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+            string? selectedStatus = (CmbHostStatus?.SelectedItem as WpfComboBoxItem)?
+                .Content?.ToString();
+            bool matchesStatus = string.IsNullOrWhiteSpace(selectedStatus) ||
+                selectedStatus == "Wszystkie" ||
+                (selectedStatus == "Online" && server.IsOnline) ||
+                (selectedStatus == "Offline" && !server.IsOnline);
+            return matchesText && matchesStatus;
+        }
+
+        private bool FilterService(object value)
+        {
+            if (value is not OrbitContainer container)
+                return false;
+            string query = TxtServiceSearch?.Text.Trim() ?? string.Empty;
+            bool matchesText = string.IsNullOrWhiteSpace(query) ||
+                container.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                container.Image.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (container.PortsSummary?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
+
+            string? selectedStatus = (CmbServiceStatus?.SelectedItem as WpfComboBoxItem)?
+                .Content?.ToString();
+            bool matchesStatus = string.IsNullOrWhiteSpace(selectedStatus) ||
+                selectedStatus == "Wszystkie" ||
+                (selectedStatus == "Online" &&
+                    container.Status.Contains("up", StringComparison.OrdinalIgnoreCase)) ||
+                (selectedStatus == "Offline" &&
+                    !container.Status.Contains("up", StringComparison.OrdinalIgnoreCase));
+            return matchesText && matchesStatus;
+        }
+
+        private async Task RefreshStatusesAsync()
+        {
+            if (!await _refreshLock.WaitAsync(0))
+                return;
+            try
+            {
+                _isRefreshing = true;
+                RefreshProgress.Visibility = Visibility.Visible;
+                TxtRefreshStatus.Text = "Odświeżanie...";
+                var failures = new List<string>();
+                await Task.WhenAll(Servers.Select(async server =>
+                {
+                    try
+                    {
+                        using var ping = new Ping();
+                        var reply = await ping.SendPingAsync(server.IpAddress, 1500);
+                        bool online = reply.Status == IPStatus.Success;
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            server.IsOnline = online;
+                            server.LatencyMs = online ? reply.RoundtripTime : null;
+                            server.StatusColor = online ? Brushes.LimeGreen : Brushes.OrangeRed;
+                            server.StatusText = online ? "Online" : "Offline";
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            server.IsOnline = false;
+                            server.LatencyMs = null;
+                            server.StatusColor = Brushes.OrangeRed;
+                            server.StatusText = "Błąd";
+                        });
+                        lock (failures)
+                            failures.Add($"{server.Name}: {ex.Message}");
+                    }
+                }));
+
+                _serversView?.Refresh();
+                foreach (string failure in failures)
+                    LogEvent("ERROR", $"Ping {failure}");
+                TxtRefreshStatus.Text = $"Zaktualizowano {DateTime.Now:HH:mm:ss}";
+                LogEvent("INFO",
+                    $"Odświeżono {Servers.Count} hostów; online {Servers.Count(server => server.IsOnline)}.");
+                _nextRefreshAt = DateTime.Now.AddSeconds(
+                    Math.Max(10, _configuration.Monitoring.RefreshIntervalSeconds));
+            }
+            catch (Exception ex)
+            {
+                TxtRefreshStatus.Text = "Błąd odświeżania";
+                LogEvent("ERROR", $"Odświeżanie statusów: {ex.Message}");
+                ShowToast("Błąd odświeżania", ex.Message, true);
+            }
+            finally
+            {
+                _isRefreshing = false;
+                RefreshProgress.Visibility = Visibility.Collapsed;
+                _refreshLock.Release();
             }
         }
 
-        private void DrawFinderPattern(int startX, int startY, double pixelSize)
+        private void StartRefreshTimer()
         {
-            for (int x = 0; x < 7; x++)
-            {
-                for (int y = 0; y < 7; y++)
-                {
-                    bool isOuter = (x == 0 || x == 6 || y == 0 || y == 6);
-                    bool isInner = (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+            _refreshTimer.Stop();
+            int interval = Math.Max(10, _configuration.Monitoring.RefreshIntervalSeconds);
+            _nextRefreshAt = DateTime.Now.AddSeconds(interval);
+            TxtRefreshCountdown.Text = _configuration.Monitoring.AutoRefreshEnabled
+                ? $"za {interval} s"
+                : "auto: wyłączone";
+            _refreshTimer.Start();
+        }
 
-                    if (isOuter || isInner)
-                    {
-                        System.Windows.Shapes.Rectangle rect = new System.Windows.Shapes.Rectangle
-                        {
-                            Width = pixelSize,
-                            Height = pixelSize,
-                            Fill = Brushes.Black
-                        };
-                        System.Windows.Controls.Canvas.SetLeft(rect, (startX + x) * pixelSize);
-                        System.Windows.Controls.Canvas.SetTop(rect, (startY + y) * pixelSize);
-                        QrCanvas.Children.Add(rect);
-                    }
-                }
+        private async void RefreshTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_configuration.Monitoring.AutoRefreshEnabled)
+            {
+                TimeSpan remaining = _nextRefreshAt - DateTime.Now;
+                TxtRefreshCountdown.Text = $"za {Math.Max(0, (int)Math.Ceiling(remaining.TotalSeconds))} s";
+                if (remaining <= TimeSpan.Zero && !_isRefreshing)
+                    await RefreshStatusesAsync();
             }
+            else
+            {
+                TxtRefreshCountdown.Text = "auto: wyłączone";
+            }
+        }
+
+        private IReadOnlyList<MobileHostStatus> GetMobileHosts() =>
+            Servers.Select(server => new MobileHostStatus(
+                server.Name,
+                server.IpAddress,
+                server.Type,
+                server.IsOnline,
+                server.LatencyMs,
+                server.StatusText)).ToList();
+
+        private IReadOnlyList<MobileServiceStatus> GetMobileServices() =>
+            OrbitContainers.Select(container => new MobileServiceStatus(
+                container.Id,
+                container.Name,
+                container.Image,
+                container.Status,
+                container.WebUrl)).ToList();
+
+        private IReadOnlyList<MobileEvent> GetMobileEvents() =>
+            _eventLog.Entries.Take(100).Reverse().Select(entry =>
+                new MobileEvent(entry.Timestamp, entry.Level, entry.Message)).ToList();
+
+        private async Task StartMobileApiAsync()
+        {
+            if (!int.TryParse(TxtMobileApiPort.Text, out int port))
+                port = 8443;
+            if (!TryDetectLocalNetwork(out _, out _, out string localAddress))
+                throw new InvalidOperationException("Nie znaleziono aktywnego adresu IPv4 w LAN.");
+
+            await _mobileApi.StartAsync(port, localAddress);
+            TxtMobileServerStatus.Text = $"Uruchomiony • https://{localAddress}:{port}";
+            TxtMobileServerStatus.Foreground = Brushes.LimeGreen;
+            ChkMobileApiEnabled.IsChecked = true;
+            OnPairedDevicesChanged();
+            GeneratePairingQr();
+            LogEvent("INFO", $"Uruchomiono lokalny serwer mobilny na porcie {port}.");
+        }
+
+        private void GeneratePairingQr()
+        {
+            var payload = _mobileApi.GeneratePairingPayload();
+            _currentPairingJson = payload.Json;
+            using var generator = new QRCodeGenerator();
+            using var data = generator.CreateQrCode(_currentPairingJson, QRCodeGenerator.ECCLevel.Q);
+            using var qr = new PngByteQRCode(data);
+            byte[] bytes = qr.GetGraphic(10);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.StreamSource = new MemoryStream(bytes);
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.EndInit();
+            QrImage.Source = image;
+            TxtQrPayloadDisplay.Text = $"https://{payload.Host}:{payload.Port} • token ważny 5 min";
+            TxtQrFingerprint.Text = payload.Fingerprint;
+        }
+
+        private void OnPairedDevicesChanged()
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                PairedDevices.Clear();
+                foreach (var device in _mobileApi.Devices)
+                    PairedDevices.Add(device);
+            });
+        }
+
+        private async void BtnStartMobileApi_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                await StartMobileApiAsync();
+                ShowToast("Serwer mobilny uruchomiony", TxtMobileServerStatus.Text);
+            }
+            catch (Exception ex)
+            {
+                LogEvent("ERROR", $"Serwer mobilny: {ex.Message}");
+                ShowToast("Nie uruchomiono serwera mobilnego", ex.Message, true);
+            }
+        }
+
+        private async void BtnStopMobileApi_Click(object sender, RoutedEventArgs e)
+        {
+            await _mobileApi.StopAsync();
+            ChkMobileApiEnabled.IsChecked = false;
+            TxtMobileServerStatus.Text = "Zatrzymany";
+            TxtMobileServerStatus.Foreground = Brushes.Gray;
+            QrImage.Source = null;
+            ShowToast("Serwer mobilny zatrzymany", "Połączenia zostały zamknięte.");
+        }
+
+        private async void BtnRevokeDevice_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: string deviceId })
+                return;
+            await _mobileApi.RevokeDeviceAsync(deviceId);
+            LogEvent("WARN", $"Unieważniono urządzenie mobilne {deviceId}.");
+            ShowToast("Unieważniono urządzenie", "Token dostępu przestanie działać.");
+        }
+
+        private async void BtnRefreshStatuses_Click(object sender, RoutedEventArgs e) =>
+            await RefreshStatusesAsync();
+
+        private void TxtHostSearch_TextChanged(object sender, TextChangedEventArgs e) =>
+            _serversView?.Refresh();
+
+        private void CmbHostStatus_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+            _serversView?.Refresh();
+
+        private void TxtServiceSearch_TextChanged(object sender, TextChangedEventArgs e) =>
+            _servicesView?.Refresh();
+
+        private void CmbServiceStatus_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+            _servicesView?.Refresh();
+
+        private async void BtnExportConfiguration_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "Eksport konfiguracji Homelab Control Center",
+                Filter = "Konfiguracja JSON (*.json)|*.json",
+                FileName = $"homelab-control-center-{DateTime.Now:yyyyMMdd}.json"
+            };
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            try
+            {
+                await SaveCurrentConfigurationAsync(persistImmediately: false);
+                await _configurationStore.ExportAsync(dialog.FileName, new PortableConfiguration
+                {
+                    Hosts = _configuration.Hosts,
+                    Orbit = _configuration.Orbit,
+                    Monitoring = _configuration.Monitoring
+                });
+                LogEvent("INFO", $"Wyeksportowano konfigurację do {dialog.FileName}.");
+                ShowToast(
+                    "Wyeksportowano konfigurację",
+                    "Plik nie zawiera haseł, tokenów API ani kluczy prywatnych.");
+            }
+            catch (Exception ex)
+            {
+                LogEvent("ERROR", $"Eksport konfiguracji: {ex.Message}");
+                ShowToast("Nie wyeksportowano konfiguracji", ex.Message, true);
+            }
+        }
+
+        private async void BtnImportConfiguration_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Import konfiguracji Homelab Control Center",
+                Filter = "Konfiguracja JSON (*.json)|*.json",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            try
+            {
+                var imported = await _configurationStore.ImportAsync(dialog.FileName);
+                Servers.Clear();
+                foreach (var server in imported.Hosts)
+                {
+                    Servers.Add(new ServerNode
+                    {
+                        Name = server.Name,
+                        IpAddress = server.IpAddress,
+                        Username = server.Username,
+                        Type = server.Type
+                    });
+                }
+                TxtOrbitApiUrl.Text = imported.Orbit.ApiUrl;
+                TxtOrbitCertificatePath.Text = imported.Orbit.TrustedCertificatePath;
+                ChkAutoRefresh.IsChecked = imported.Monitoring.AutoRefreshEnabled;
+                TxtRefreshInterval.Text = imported.Monitoring.RefreshIntervalSeconds.ToString();
+                await SaveCurrentConfigurationAsync();
+                StartRefreshTimer();
+                _ = RefreshStatusesAsync();
+                LogEvent("INFO", $"Zaimportowano {imported.Hosts.Count} hostów.");
+                ShowToast("Zaimportowano konfigurację", $"Wczytano {imported.Hosts.Count} hostów.");
+            }
+            catch (Exception ex)
+            {
+                LogEvent("ERROR", $"Import konfiguracji: {ex.Message}");
+                ShowToast("Nie zaimportowano konfiguracji", ex.Message, true);
+            }
+        }
+
+        private void BtnCopyEventLog_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Clipboard.SetText(_eventLog.CopyText());
+                ShowToast("Skopiowano log zdarzeń", $"Skopiowano {_eventLog.Entries.Count} wpisów.");
+            }
+            catch (Exception ex)
+            {
+                ShowToast("Nie skopiowano logu", ex.Message, true);
+            }
+        }
+
+        private void BtnClearEventLog_Click(object sender, RoutedEventArgs e)
+        {
+            _eventLog.Entries.Clear();
+            LogEvent("INFO", "Wyczyszczono lokalny log zdarzeń.");
+        }
+
+        private void ShowFromTray()
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                Show();
+                WindowState = WindowState.Normal;
+                Activate();
+            });
+        }
+
+        private void ExitApplication()
+        {
+            _exitRequested = true;
+            Dispatcher.BeginInvoke(Close);
+        }
+
+        private void MainWindow_Closing(object? sender, CancelEventArgs e)
+        {
+            if (_exitRequested || ChkMinimizeToTray.IsChecked != true)
+                return;
+            e.Cancel = true;
+            Hide();
+            _windowsIntegration.ShowNotification(
+                "Homelab Control Center",
+                "Aplikacja nadal działa w zasobniku systemowym.");
+        }
+
+        private async void MainWindow_Closed(object? sender, EventArgs e)
+        {
+            _refreshTimer.Stop();
+            await _mobileApi.DisposeAsync();
+            _orbitApi.Dispose();
+            _windowsIntegration.Dispose();
         }
 
         private void CmbAppTheme_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -181,23 +583,20 @@ namespace HomelabControlCenter
             }
         }
 
-        private void BtnSaveSettings_Click(object sender, RoutedEventArgs e)
+        private async void BtnSaveSettings_Click(object sender, RoutedEventArgs e)
         {
             try
             {
                 ConfigureOrbitClient();
-                string settingsDirectory = Path.GetDirectoryName(OrbitSettingsPath)!;
-                Directory.CreateDirectory(settingsDirectory);
-                File.WriteAllText(OrbitSettingsPath, JsonSerializer.Serialize(new OrbitAppSettings
-                {
-                    ApiUrl = TxtOrbitApiUrl.Text.Trim(),
-                    TrustedCertificatePath = TxtOrbitCertificatePath.Text.Trim()
-                }, new JsonSerializerOptions { WriteIndented = true }));
-                System.Windows.MessageBox.Show("Ustawienia aplikacji zostały pomyślnie zapisane!", "DevLab CC");
+                await SaveCurrentConfigurationAsync();
+                StartRefreshTimer();
+                LogEvent("INFO", "Ustawienia zapisane.");
+                ShowToast("Zapisano ustawienia", "Konfiguracja została zapisana lokalnie.");
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Nie udało się zapisać ustawień Orbit: " + ex.Message, "Orbit");
+                LogEvent("ERROR", $"Błąd zapisu ustawień: {ex.Message}");
+                ShowToast("Nie zapisano ustawień", ex.Message, true);
             }
         }
 
@@ -221,25 +620,97 @@ namespace HomelabControlCenter
             "HomelabControlCenter",
             "orbit-settings.json");
 
-        private void LoadOrbitSettings()
+        private async Task LoadApplicationSettingsAsync()
         {
-            if (!File.Exists(OrbitSettingsPath))
-                return;
-
             try
             {
-                var settings = JsonSerializer.Deserialize<OrbitAppSettings>(File.ReadAllText(OrbitSettingsPath))
-                    ?? throw new InvalidOperationException("Plik ustawień Orbit jest pusty lub nieprawidłowy.");
-                if (!string.IsNullOrWhiteSpace(settings.ApiUrl))
-                    TxtOrbitApiUrl.Text = settings.ApiUrl;
-                TxtOrbitCertificatePath.Text = settings.TrustedCertificatePath ?? string.Empty;
+                _configuration = await _configurationStore.LoadAsync();
+                if (!File.Exists(ConfigurationStore.ConfigurationPath) && File.Exists(OrbitSettingsPath))
+                {
+                    var legacy = JsonSerializer.Deserialize<OrbitConfiguration>(
+                        await File.ReadAllTextAsync(OrbitSettingsPath));
+                    if (legacy != null)
+                        _configuration.Orbit = legacy;
+                }
+
+                Servers.Clear();
+                foreach (var server in _configuration.Hosts)
+                {
+                    Servers.Add(new ServerNode
+                    {
+                        Name = server.Name,
+                        IpAddress = server.IpAddress,
+                        Username = server.Username,
+                        Type = server.Type
+                    });
+                }
+
+                TxtOrbitApiUrl.Text = _configuration.Orbit.ApiUrl;
+                TxtOrbitCertificatePath.Text = _configuration.Orbit.TrustedCertificatePath;
+                ChkAutoRefresh.IsChecked = _configuration.Monitoring.AutoRefreshEnabled;
+                TxtRefreshInterval.Text = _configuration.Monitoring.RefreshIntervalSeconds.ToString();
+                ChkMinimizeToTray.IsChecked = _configuration.Desktop.MinimizeToTray;
+                ChkStartWithWindows.IsChecked = WindowsIntegrationService.StartWithWindows;
+                ChkMobileApiEnabled.IsChecked = _configuration.Mobile.Enabled;
+                TxtMobileApiPort.Text = _configuration.Mobile.Port.ToString();
                 ConfigureOrbitClient();
             }
             catch (Exception ex)
             {
                 TxtOrbitStatus.Text = "Błąd ustawień Orbit";
-                System.Windows.MessageBox.Show("Nie udało się wczytać ustawień Orbit: " + ex.Message, "Orbit");
+                LogEvent("ERROR", $"Nie udało się wczytać ustawień: {ex.Message}");
+                ShowToast("Błąd wczytywania ustawień", ex.Message, true);
             }
+        }
+
+        private async Task SaveCurrentConfigurationAsync(bool persistImmediately = true)
+        {
+            if (!int.TryParse(TxtRefreshInterval.Text, out int interval))
+                interval = 30;
+            interval = Math.Clamp(interval, 10, 3600);
+
+            if (!int.TryParse(TxtMobileApiPort.Text, out int mobilePort))
+                mobilePort = 8443;
+            mobilePort = Math.Clamp(mobilePort, 1024, 65535);
+
+            bool startWithWindows = ChkStartWithWindows.IsChecked == true;
+            WindowsIntegrationService.SetStartWithWindows(startWithWindows);
+
+            _configuration = new AppConfiguration
+            {
+                Hosts = Servers.Select(server => new ServerConfiguration
+                {
+                    Name = server.Name,
+                    IpAddress = server.IpAddress,
+                    Username = server.Username,
+                    Type = server.Type
+                }).ToList(),
+                Orbit = new OrbitConfiguration
+                {
+                    ApiUrl = TxtOrbitApiUrl.Text.Trim(),
+                    TrustedCertificatePath = TxtOrbitCertificatePath.Text.Trim()
+                },
+                Monitoring = new MonitoringConfiguration
+                {
+                    AutoRefreshEnabled = ChkAutoRefresh.IsChecked == true,
+                    RefreshIntervalSeconds = interval
+                },
+                Desktop = new DesktopConfiguration
+                {
+                    MinimizeToTray = ChkMinimizeToTray.IsChecked == true,
+                    StartWithWindows = startWithWindows
+                },
+                Mobile = new MobileConfiguration
+                {
+                    Enabled = ChkMobileApiEnabled.IsChecked == true,
+                    Port = mobilePort
+                }
+            };
+
+            TxtRefreshInterval.Text = interval.ToString();
+            TxtMobileApiPort.Text = mobilePort.ToString();
+            if (persistImmediately)
+                await _configurationStore.SaveAsync(_configuration);
         }
 
         private void ConfigureOrbitClient()
@@ -260,7 +731,8 @@ namespace HomelabControlCenter
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Nie udało się otworzyć panelu web: " + ex.Message, "Orbit");
+                LogEvent("ERROR", $"Nie można otworzyć panelu Orbit: {ex.Message}");
+                ShowToast("Nie można otworzyć panelu", ex.Message, true);
             }
         }
 
@@ -274,7 +746,8 @@ namespace HomelabControlCenter
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Nie udało się otworzyć usługi: " + ex.Message, "Orbit");
+                LogEvent("ERROR", $"Nie można otworzyć usługi: {ex.Message}");
+                ShowToast("Nie można otworzyć usługi", ex.Message, true);
             }
         }
 
@@ -284,22 +757,30 @@ namespace HomelabControlCenter
                 string.IsNullOrWhiteSpace(TxtOrbitEmail.Text) ||
                 string.IsNullOrWhiteSpace(TxtOrbitPassword.Password))
             {
-                System.Windows.MessageBox.Show("Uzupełnij adres Orbit API, email i hasło.", "Orbit");
+                ShowToast("Uzupełnij dane Orbit", "Wymagany jest adres API, email i hasło.", true);
                 return;
             }
 
             try
             {
                 TxtOrbitStatus.Text = "Łączenie...";
+                OrbitRefreshProgress.Visibility = Visibility.Visible;
                 ConfigureOrbitClient();
                 await _orbitApi.LoginAsync(TxtOrbitEmail.Text.Trim(), TxtOrbitPassword.Password);
                 await RefreshOrbitContainersAsync();
                 TxtOrbitStatus.Text = $"Połączono • {OrbitContainers.Count} kont.";
+                LogEvent("INFO", $"Połączono Orbit API; pobrano {OrbitContainers.Count} usług.");
+                ShowToast("Połączono z Orbit", $"Pobrano {OrbitContainers.Count} usług.");
             }
             catch (Exception ex)
             {
                 TxtOrbitStatus.Text = "Błąd połączenia";
-                System.Windows.MessageBox.Show(ex.Message, "Orbit API");
+                LogEvent("ERROR", $"Błąd Orbit API: {ex.Message}");
+                ShowToast("Błąd połączenia z Orbit", ex.Message, true);
+            }
+            finally
+            {
+                OrbitRefreshProgress.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -331,26 +812,37 @@ namespace HomelabControlCenter
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show(ex.Message, "Orbit API");
+                LogEvent("ERROR", $"Akcja kontenera {action}: {ex.Message}");
+                ShowToast("Operacja Orbit nieudana", ex.Message, true);
             }
         }
 
-        private void BtnGenerateQr_Click(object sender, RoutedEventArgs e)
+        private async void BtnGenerateQr_Click(object sender, RoutedEventArgs e)
         {
-            GenerateNewAuthToken();
-            System.Windows.MessageBox.Show("Wygenerowano nowy token uwierzytelniania QR dla aplikacji mobilnej!", "DevLab Security");
+            try
+            {
+                if (!_mobileApi.IsRunning)
+                    await StartMobileApiAsync();
+                GeneratePairingQr();
+                ShowToast("Nowy kod parowania", "Token jest jednorazowy i ważny przez 5 minut.");
+            }
+            catch (Exception ex)
+            {
+                LogEvent("ERROR", $"Nie udało się wygenerować kodu QR: {ex.Message}");
+                ShowToast("Nie wygenerowano kodu QR", ex.Message, true);
+            }
         }
 
         private void BtnCopyQrToken_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                Clipboard.SetText(_currentMobileAuthToken);
-                System.Windows.MessageBox.Show("Token uwierzytelniania skopiowany do schowka!", "DevLab Security");
+                Clipboard.SetText(_currentPairingJson);
+                ShowToast("Skopiowano dane QR", "Pełny payload JSON jest w schowku.");
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Błąd kopiowania: " + ex.Message);
+                ShowToast("Błąd kopiowania", ex.Message, true);
             }
         }
 
@@ -362,7 +854,8 @@ namespace HomelabControlCenter
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Błąd: " + ex.Message);
+                LogEvent("ERROR", $"Nie można otworzyć strony: {ex.Message}");
+                ShowToast("Nie można otworzyć strony", ex.Message, true);
             }
         }
 
@@ -376,7 +869,7 @@ namespace HomelabControlCenter
                 }
                 catch (Exception ex)
                 {
-                    System.Windows.MessageBox.Show("Błąd: " + ex.Message);
+                    ShowToast("Nie można otworzyć poczty", ex.Message, true);
                 }
             }
         }
@@ -389,14 +882,21 @@ namespace HomelabControlCenter
             }
             catch
             {
-                System.Windows.MessageBox.Show("Zgłoś błąd na adres: bledy@devlabstudy.ovh", "DevLab Support");
+                try
+                {
+                    Clipboard.SetText("bledy@devlabstudy.ovh");
+                    ShowToast("Skopiowano adres wsparcia", "bledy@devlabstudy.ovh");
+                }
+                catch
+                {
+                    ShowToast("Wsparcie", "bledy@devlabstudy.ovh");
+                }
             }
         }
 
         private void BtnNavSettings_Click(object sender, RoutedEventArgs e)
         {
-            HideAllViews();
-            ViewSettings.Visibility = Visibility.Visible;
+            ShowView(ViewSettings);
             ResetNavButtons();
         }
 
@@ -438,42 +938,61 @@ namespace HomelabControlCenter
             ViewContact.Visibility = Visibility.Collapsed;
         }
 
-        private void BtnNavDashboard_Click(object sender, RoutedEventArgs e)
+        private void ShowView(UIElement view)
         {
             HideAllViews();
-            ViewDashboard.Visibility = Visibility.Visible;
+            view.Visibility = Visibility.Visible;
+            view.Opacity = 0;
+            if (view.RenderTransform is not TranslateTransform)
+                view.RenderTransform = new TranslateTransform(0, 12);
+            var transform = (TranslateTransform)view.RenderTransform;
+            transform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation
+            {
+                From = 10,
+                To = 0,
+                Duration = TimeSpan.FromMilliseconds(180),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+            view.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation
+            {
+                From = 0,
+                To = 1,
+                Duration = TimeSpan.FromMilliseconds(180),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+
+        private void BtnNavDashboard_Click(object sender, RoutedEventArgs e)
+        {
+            ShowView(ViewDashboard);
             SetActiveButton(BtnNavDashboard);
         }
 
         private void BtnNavTools_Click(object sender, RoutedEventArgs e)
         {
-            HideAllViews();
-            ViewTools.Visibility = Visibility.Visible;
+            ShowView(ViewTools);
             SetActiveButton(BtnNavTools);
         }
 
         private void BtnNavDocker_Click(object sender, RoutedEventArgs e)
         {
-            HideAllViews();
-            ViewDocker.Visibility = Visibility.Visible;
+            ShowView(ViewDocker);
             SetActiveButton(BtnNavDocker);
         }
 
         private void BtnNavDiagnostics_Click(object sender, RoutedEventArgs e)
         {
-            HideAllViews();
-            ViewDiagnostics.Visibility = Visibility.Visible;
+            ShowView(ViewDiagnostics);
             SetActiveButton(BtnNavDiagnostics);
         }
 
         private void BtnNavContact_Click(object sender, RoutedEventArgs e)
         {
-            HideAllViews();
-            ViewContact.Visibility = Visibility.Visible;
+            ShowView(ViewContact);
             SetActiveButton(BtnNavContact);
         }
 
-        private void BtnAddServer_Click(object sender, RoutedEventArgs e)
+        private async void BtnAddServer_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new AddServerWindow();
             dialog.Owner = this;
@@ -487,8 +1006,13 @@ namespace HomelabControlCenter
                     Username = dialog.ServerUser,
                     Password = dialog.RememberPassword ? dialog.ServerPassword : string.Empty,
                     RememberPassword = dialog.RememberPassword,
-                    StatusColor = Brushes.LimeGreen
+                    Type = "Server",
+                    StatusText = "Oczekuje"
                 });
+                await SaveCurrentConfigurationAsync();
+                _ = RefreshStatusesAsync();
+                LogEvent("INFO", $"Dodano host {dialog.ServerName} ({dialog.ServerIp}).");
+                ShowToast("Dodano host", dialog.ServerName);
             }
         }
 
@@ -500,8 +1024,7 @@ namespace HomelabControlCenter
                 TxtSelectedServerName.Text = server.Name;
                 TxtSelectedServerIp.Text = "IP Address: " + server.IpAddress + " | User: " + server.Username;
 
-                HideAllViews();
-                ViewServerDetails.Visibility = Visibility.Visible;
+                ShowView(ViewServerDetails);
             }
         }
 
@@ -511,8 +1034,7 @@ namespace HomelabControlCenter
             {
                 _sshClient.Disconnect();
             }
-            HideAllViews();
-            ViewDashboard.Visibility = Visibility.Visible;
+            ShowView(ViewDashboard);
             SetActiveButton(BtnNavDashboard);
         }
 
@@ -802,11 +1324,11 @@ namespace HomelabControlCenter
             try
             {
                 Clipboard.SetText(TxtDiagnosticsOutput.Text);
-                System.Windows.MessageBox.Show("Raport diagnostyczny skopiowany do schowka!", "DevLab CC");
+                ShowToast("Skopiowano raport", "Pełny raport diagnostyczny znajduje się w schowku.");
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Błąd: " + ex.Message);
+                ShowToast("Nie skopiowano raportu", ex.Message, true);
             }
         }
 
@@ -814,11 +1336,12 @@ namespace HomelabControlCenter
         {
             if (!TryParseNetwork(TxtScanSubnet.Text.Trim(), out uint networkAddress, out uint broadcastAddress, out int prefixLength))
             {
-                System.Windows.MessageBox.Show("Podaj poprawną podsieć w formacie adres/prefiks.", "Nieprawidłowa podsieć", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ShowToast("Nieprawidłowa podsieć", "Użyj formatu adres/prefiks, np. 192.168.1.0/24.", true);
                 return;
             }
 
             BtnStartNetworkScan.IsEnabled = false;
+            NetworkScanProgress.Visibility = Visibility.Visible;
             TxtScanProgress.Text = "[Skanowanie...]";
             TxtNetworkScanOutput.Text = "[SKANER] Skanowanie " + UInt32ToIp(networkAddress) + "/" + prefixLength + "...\n\n";
 
@@ -863,6 +1386,7 @@ namespace HomelabControlCenter
             finally
             {
                 BtnStartNetworkScan.IsEnabled = true;
+                NetworkScanProgress.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -1064,23 +1588,5 @@ namespace HomelabControlCenter
         }
 
         private void BtnClearToolOutput_Click(object sender, RoutedEventArgs e) => TxtNetworkScanOutput.Text = "Wyczyszczono.\n";
-
-        private sealed class OrbitAppSettings
-        {
-            public string ApiUrl { get; set; } = string.Empty;
-            public string? TrustedCertificatePath { get; set; }
-        }
-    }
-
-    public class ServerNode
-    {
-        public string Name { get; set; } = string.Empty;
-        public string IpAddress { get; set; } = string.Empty;
-        public string Username { get; set; } = string.Empty;
-        public string Password { get; set; } = string.Empty;
-        public bool RememberPassword { get; set; }
-        public Brush StatusColor { get; set; } = Brushes.LimeGreen;
-
-        public string HasSavedPasswordText => RememberPassword ? "TAK" : "NIE";
     }
 }

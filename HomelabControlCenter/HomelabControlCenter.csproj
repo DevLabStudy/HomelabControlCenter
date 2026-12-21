@@ -5,8 +5,10 @@
         <TargetFramework>net10.0-windows</TargetFramework>
         <Nullable>enable</Nullable>
         <UseWPF>true</UseWPF>
+        <UseWindowsForms>true</UseWindowsForms>
         <ImplicitUsings>disable</ImplicitUsings> <!-- WYŁĄCZENIE AUTOMATYCZNYCH USINGS -->
         <ApplicationIcon>devlab_icon.ico</ApplicationIcon>
+        <Version>1.1.0</Version>
     </PropertyGroup>
 
     <ItemGroup>
@@ -14,9 +16,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="SSH.NET" Version="2026.0.0" />
         <PackageReference Include="System.Management" Version="9.0.0" />
         <PackageReference Include="WPF-UI" Version="3.0.5" />
+        <PackageReference Include="QRCoder" Version="1.6.0" />
     </ItemGroup>
 
 </Project>

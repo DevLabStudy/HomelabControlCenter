@@ -1,0 +1,89 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Media;
+
+namespace HomelabControlCenter;
+
+public sealed class ServerNode : INotifyPropertyChanged
+{
+    private string _name = string.Empty;
+    private string _ipAddress = string.Empty;
+    private string _username = string.Empty;
+    private string _type = "Server";
+    private bool _isOnline;
+    private long? _latencyMs;
+    private Brush _statusColor = Brushes.Gray;
+    private string _statusText = "Nieznany";
+
+    public string Name
+    {
+        get => _name;
+        set => SetField(ref _name, value);
+    }
+
+    public string IpAddress
+    {
+        get => _ipAddress;
+        set => SetField(ref _ipAddress, value);
+    }
+
+    public string Username
+    {
+        get => _username;
+        set => SetField(ref _username, value);
+    }
+
+    public string Type
+    {
+        get => _type;
+        set => SetField(ref _type, value);
+    }
+
+    public string Password { get; set; } = string.Empty;
+    public bool RememberPassword { get; set; }
+
+    public bool IsOnline
+    {
+        get => _isOnline;
+        set => SetField(ref _isOnline, value);
+    }
+
+    public long? LatencyMs
+    {
+        get => _latencyMs;
+        set
+        {
+            if (SetField(ref _latencyMs, value))
+                OnPropertyChanged(nameof(LatencyText));
+        }
+    }
+
+    public Brush StatusColor
+    {
+        get => _statusColor;
+        set => SetField(ref _statusColor, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetField(ref _statusText, value);
+    }
+
+    public string LatencyText => LatencyMs.HasValue ? $"{LatencyMs} ms" : "-- ms";
+    public string HasSavedPasswordText => RememberPassword ? "w pamięci" : "nie";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (Equals(field, value))
+            return false;
+        field = value;
+        OnPropertyChanged(propertyName);
+        return true;
+    }
+
+    private void OnPropertyChanged(string? propertyName) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}

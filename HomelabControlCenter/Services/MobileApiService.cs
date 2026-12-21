@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace HomelabControlCenter;
+
+public sealed class MobileApiService : IAsyncDisposable
+{
+    private const string CertificateFriendlyName = "Homelab Control Center Mobile API";
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
+    private readonly Func<IReadOnlyList<MobileHostStatus>> _hosts;
+    private readonly Func<IReadOnlyList<MobileServiceStatus>> _services;
+    private readonly Func<IReadOnlyList<MobileEvent>> _events;
+    private readonly List<WebSocket> _webSockets = new();
+    private readonly object _sync = new();
+    private WebApplication? _application;
+    private X509Certificate2? _certificate;
+    private string? _pairingToken;
+    private DateTimeOffset _pairingExpiresAt;
+    private List<PairedMobileDevice> _devices = new();
+
+    public MobileApiService(
+        Func<IReadOnlyList<MobileHostStatus>> hosts,
+        Func<IReadOnlyList<MobileServiceStatus>> services,
+        Func<IReadOnlyList<MobileEvent>> events)
+    {
+        _hosts = hosts;
+        _services = services;
+        _events = events;
+    }
+
+    public bool IsRunning => _application != null;
+    public int Port { get; private set; } = 8443;
+    public string HostAddress { get; private set; } = "127.0.0.1";
+    public string CertificateFingerprint => _certificate == null
+        ? string.Empty
+        : Convert.ToHexString(SHA256.HashData(_certificate.Export(X509ContentType.Cert)));
+    public DateTimeOffset PairingExpiresAt => _pairingExpiresAt;
+    public IReadOnlyList<PairedMobileDevice> Devices => _devices.ToList();
+
+    public event Action? DevicesChanged;
+
+    public async Task StartAsync(
+        int port,
+        string hostAddress,
+        CancellationToken cancellationToken = default)
+    {
+        await StopAsync();
+        Port = port;
+        HostAddress = hostAddress;
+        _certificate = GetOrCreateCertificate();
+        _devices = await LoadDevicesAsync(cancellationToken);
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = Array.Empty<string>(),
+            ContentRootPath = ConfigurationStore.DataDirectory
+        });
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.ConfigureEndpointDefaults(endpoint =>
+                endpoint.Protocols = HttpProtocols.Http1);
+            options.ListenAnyIP(port, listen => listen.UseHttps(_certificate));
+        });
+
+        var application = builder.Build();
+        application.UseWebSockets(new WebSocketOptions
+        {
+            KeepAliveInterval = TimeSpan.FromSeconds(20)
+        });
+
+        application.MapGet("/api/v1/health", () => Results.Json(new
+        {
+            status = "ok",
+            app = "HomelabControlCenter",
+            version = typeof(MobileApiService).Assembly.GetName().Version?.ToString() ?? "1.0"
+        }));
+
+        application.MapPost("/api/v1/pair", PairAsync);
+        application.MapGet("/api/v1/hosts", (HttpRequest request) =>
+            AuthorizeResponse(request, () => Results.Json(new { hosts = _hosts() })));
+        application.MapGet("/api/v1/services", (HttpRequest request) =>
+            AuthorizeResponse(request, () => Results.Json(new { services = _services() })));
+        application.MapGet("/api/v1/events", (HttpRequest request) =>
+            AuthorizeResponse(request, () => Results.Json(new { events = _events() })));
+        application.MapGet("/api/v1/devices", (HttpRequest request) =>
+            AuthorizeResponse(request, () => Results.Json(new
+            {
+                devices = _devices.Select(device => new
+                {
+                    device.Id,
+                    device.Name,
+                    device.PairedAt,
+                    device.LastSeenAt
+                })
+            })));
+        application.MapDelete("/api/v1/devices/{id}", async (HttpRequest request, string id) =>
+        {
+            return await AuthorizeAsync(request, async device =>
+            {
+                if (!string.Equals(device.Id, id, StringComparison.Ordinal))
+                    return Results.Json(new { error = "Nie można unieważnić innego urządzenia." }, statusCode: 403);
+                await RevokeDeviceInternalAsync(id);
+                return Results.Json(new { revoked = true });
+            });
+        });
+        application.Map("/api/v1/ws", HandleWebSocketAsync);
+
+        _application = application;
+        await _application.StartAsync(cancellationToken);
+    }
+
+    public async Task StopAsync()
+    {
+        var application = _application;
+        _application = null;
+        if (application != null)
+            await application.DisposeAsync();
+
+        _certificate?.Dispose();
+        _certificate = null;
+        lock (_sync)
+            _webSockets.Clear();
+    }
+
+    public MobilePairingPayload GeneratePairingPayload()
+    {
+        if (!IsRunning)
+            throw new InvalidOperationException("Serwer mobilny nie jest uruchomiony.");
+
+        _pairingToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        _pairingExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
+        return new MobilePairingPayload
+        {
+            Version = 1,
+            App = "HomelabControlCenter",
+            Host = HostAddress,
+            Port = Port,
+            Tls = true,
+            Token = _pairingToken,
+            Fingerprint = CertificateFingerprint
+        };
+    }
+
+    public async Task RevokeDeviceAsync(string deviceId)
+    {
+        await RevokeDeviceInternalAsync(deviceId);
+        DevicesChanged?.Invoke();
+    }
+
+    public async Task BroadcastEventAsync(MobileEvent appEvent, CancellationToken cancellationToken = default)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "event",
+            @event = appEvent
+        }, JsonOptions);
+
+        WebSocket[] sockets;
+        lock (_sync)
+            sockets = _webSockets.Where(socket => socket.State == WebSocketState.Open).ToArray();
+
+        foreach (var socket in sockets)
+        {
+            try
+            {
+                await socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
+            }
+            catch (WebSocketException)
+            {
+                lock (_sync)
+                    _webSockets.Remove(socket);
+            }
+        }
+    }
+
+    private async Task<IResult> PairAsync(HttpContext context, PairingRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Token) || string.IsNullOrWhiteSpace(request.DeviceName))
+            return Results.Json(new { error = "Wymagane pola: token i deviceName." }, statusCode: 400);
+
+        if (_pairingToken == null ||
+            DateTimeOffset.UtcNow > _pairingExpiresAt ||
+            !CryptographicEquals(_pairingToken, request.Token))
+        {
+            return Results.Json(new { error = "Token parowania jest nieprawidłowy lub wygasł." }, statusCode: 401);
+        }
+
+        _pairingToken = null;
+        string accessToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        var device = new PairedMobileDevice
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = request.DeviceName.Trim()[..Math.Min(request.DeviceName.Trim().Length, 80)],
+            TokenHash = HashToken(accessToken),
+            PairedAt = DateTimeOffset.UtcNow,
+            LastSeenAt = DateTimeOffset.UtcNow
+        };
+        _devices.Add(device);
+        await SaveDevicesAsync();
+        DevicesChanged?.Invoke();
+
+        return Results.Json(new
+        {
+            accessToken,
+            tokenType = "Bearer",
+            deviceId = device.Id,
+            pairedAt = device.PairedAt
+        });
+    }
+
+    private async Task HandleWebSocketAsync(HttpContext context)
+    {
+        if (!context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (!TryAuthorize(context.Request, out _))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        lock (_sync)
+            _webSockets.Add(socket);
+
+        var buffer = new byte[2];
+        while (socket.State == WebSocketState.Open)
+        {
+            var result = await socket.ReceiveAsync(buffer, context.RequestAborted);
+            if (result.MessageType == WebSocketMessageType.Close)
+                break;
+        }
+
+        lock (_sync)
+            _webSockets.Remove(socket);
+    }
+
+    private IResult AuthorizeResponse(HttpRequest request, Func<IResult> action)
+    {
+        if (!TryAuthorize(request, out _))
+            return Results.Json(new { error = "Wymagany poprawny token Bearer." }, statusCode: 401);
+        return action();
+    }
+
+    private async Task<IResult> AuthorizeAsync(
+        HttpRequest request,
+        Func<PairedMobileDevice, Task<IResult>> action)
+    {
+        if (!TryAuthorize(request, out var device))
+            return Results.Json(new { error = "Wymagany poprawny token Bearer." }, statusCode: 401);
+        return await action(device!);
+    }
+
+    private bool TryAuthorize(HttpRequest request, out PairedMobileDevice? device)
+    {
+        device = null;
+        string header = request.Headers.Authorization.ToString();
+        const string prefix = "Bearer ";
+        if (!header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string hash = HashToken(header[prefix.Length..].Trim());
+        device = _devices.FirstOrDefault(candidate =>
+            candidate.TokenHash != null &&
+            CryptographicOperations.FixedTimeEquals(
+                Convert.FromHexString(candidate.TokenHash),
+                Convert.FromHexString(hash)));
+        if (device == null)
+            return false;
+
+        device.LastSeenAt = DateTimeOffset.UtcNow;
+        return true;
+    }
+
+    private async Task RevokeDeviceInternalAsync(string deviceId)
+    {
+        int removed = _devices.RemoveAll(device => string.Equals(device.Id, deviceId, StringComparison.Ordinal));
+        if (removed > 0)
+            await SaveDevicesAsync();
+    }
+
+    private static string HashToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    private static bool CryptographicEquals(string left, string right)
+    {
+        byte[] leftBytes = Encoding.UTF8.GetBytes(left);
+        byte[] rightBytes = Encoding.UTF8.GetBytes(right);
+        return leftBytes.Length == rightBytes.Length &&
+            CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
+    }
+
+    private static X509Certificate2 GetOrCreateCertificate()
+    {
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        var existing = store.Certificates
+            .Find(X509FindType.FindByTimeValid, DateTime.Now, false)
+            .Cast<X509Certificate2>()
+            .FirstOrDefault(certificate =>
+                certificate.FriendlyName == CertificateFriendlyName &&
+                certificate.HasPrivateKey);
+        if (existing != null)
+            return new X509Certificate2(existing);
+
+        using var rsa = RSA.Create(3072);
+        var request = new CertificateRequest(
+            "CN=Homelab Control Center",
+            rsa,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(
+            new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(
+            new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        request.CertificateExtensions.Add(
+            new X509EnhancedKeyUsageExtension(
+                new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
+        request.CertificateExtensions.Add(
+            new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("homelab-control-center.local");
+        foreach (var address in Dns.GetHostAddresses(Dns.GetHostName())
+            .Where(address => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork))
+        {
+            san.AddIpAddress(address);
+        }
+        request.CertificateExtensions.Add(san.Build());
+
+        using var created = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddYears(2));
+        created.FriendlyName = CertificateFriendlyName;
+        store.Add(created);
+        return new X509Certificate2(created);
+    }
+
+    private static string DevicesPath => Path.Combine(
+        ConfigurationStore.DataDirectory, "mobile-devices.json");
+
+    private static async Task<List<PairedMobileDevice>> LoadDevicesAsync(
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(DevicesPath))
+            return new List<PairedMobileDevice>();
+        await using var stream = File.OpenRead(DevicesPath);
+        return await JsonSerializer.DeserializeAsync<List<PairedMobileDevice>>(
+            stream, JsonOptions, cancellationToken) ?? new List<PairedMobileDevice>();
+    }
+
+    private async Task SaveDevicesAsync()
+    {
+        Directory.CreateDirectory(ConfigurationStore.DataDirectory);
+        string tempPath = DevicesPath + ".tmp";
+        await using (var stream = File.Create(tempPath))
+            await JsonSerializer.SerializeAsync(stream, _devices, JsonOptions);
+        File.Move(tempPath, DevicesPath, true);
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync();
+}
+
+public sealed class PairingRequest
+{
+    public string Token { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
+}
+
+public sealed class PairedMobileDevice
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset PairedAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+}
+
+public sealed class MobilePairingPayload
+{
+    [System.Text.Json.Serialization.JsonPropertyName("v")]
+    public int Version { get; set; }
+    public string App { get; set; } = string.Empty;
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; }
+    public bool Tls { get; set; }
+    public string Token { get; set; } = string.Empty;
+    public string Fingerprint { get; set; } = string.Empty;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Json => JsonSerializer.Serialize(this, new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    });
+}
+
+public sealed record MobileHostStatus(
+    string Name,
+    string Address,
+    string Type,
+    bool Online,
+    long? LatencyMs,
+    string Status);
+
+public sealed record MobileServiceStatus(
+    string Id,
+    string Name,
+    string Type,
+    string Status,
+    string? Url);
+
+public sealed record MobileEvent(
+    DateTimeOffset Timestamp,
+    string Level,
+    string Message);
