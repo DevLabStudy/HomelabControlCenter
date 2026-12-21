@@ -10,12 +10,14 @@ using System.Net.Sockets;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Microsoft.Win32;
 
 // Jawne aliasy eliminujące konflikt między WPF a WPF-UI oraz System
 using WpfTextBox = System.Windows.Controls.TextBox;
@@ -41,26 +43,19 @@ namespace HomelabControlCenter
         {
             InitializeComponent();
             ApplicationThemeManager.Apply(ApplicationTheme.Dark);
+            Closed += (_, _) => _orbitApi.Dispose();
 
             Servers = new ObservableCollection<ServerNode>();
             ServerItemsControl.ItemsSource = Servers;
             OrbitContainersControl.ItemsSource = OrbitContainers;
 
-            LoadSettings();
             GenerateNewAuthToken();
-        }
-
-        private void LoadSettings()
-        {
-            AppSettings settings = AppSettingsStore.Load();
-            TxtOrbitApiUrl.Text = settings.OrbitApiUrl;
-            TxtCaUrl.Text = settings.CaUrl;
-            TxtCaPath.Text = settings.CaPath;
-            _orbitApi.Configure(settings.OrbitApiUrl);
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
+            LoadOrbitSettings();
+
             if (TryDetectLocalNetwork(out string network, out int prefixLength, out string localAddress))
             {
                 TxtScanSubnet.Text = network + "/" + prefixLength;
@@ -190,26 +185,73 @@ namespace HomelabControlCenter
         {
             try
             {
-                _orbitApi.Configure(TxtOrbitApiUrl.Text);
-                AppSettingsStore.Save(new AppSettings
+                ConfigureOrbitClient();
+                string settingsDirectory = Path.GetDirectoryName(OrbitSettingsPath)!;
+                Directory.CreateDirectory(settingsDirectory);
+                File.WriteAllText(OrbitSettingsPath, JsonSerializer.Serialize(new OrbitAppSettings
                 {
-                    OrbitApiUrl = _orbitApi.BaseUrl,
-                    CaUrl = TxtCaUrl.Text.Trim(),
-                    CaPath = TxtCaPath.Text.Trim()
-                });
+                    ApiUrl = TxtOrbitApiUrl.Text.Trim(),
+                    TrustedCertificatePath = TxtOrbitCertificatePath.Text.Trim()
+                }, new JsonSerializerOptions { WriteIndented = true }));
                 System.Windows.MessageBox.Show("Ustawienia aplikacji zostały pomyślnie zapisane!", "DevLab CC");
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Nie udało się zapisać ustawień: " + ex.Message, "DevLab CC");
+                System.Windows.MessageBox.Show("Nie udało się zapisać ustawień Orbit: " + ex.Message, "Orbit");
             }
+        }
+
+        private void BtnSelectOrbitCertificate_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Wybierz zaufany certyfikat CA",
+                Filter = "Certyfikaty CA (*.cer;*.crt;*.pem)|*.cer;*.crt;*.pem|Wszystkie pliki (*.*)|*.*",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) == true)
+                TxtOrbitCertificatePath.Text = dialog.FileName;
+        }
+
+        private void BtnClearOrbitCertificate_Click(object sender, RoutedEventArgs e) =>
+            TxtOrbitCertificatePath.Clear();
+
+        private static string OrbitSettingsPath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "HomelabControlCenter",
+            "orbit-settings.json");
+
+        private void LoadOrbitSettings()
+        {
+            if (!File.Exists(OrbitSettingsPath))
+                return;
+
+            try
+            {
+                var settings = JsonSerializer.Deserialize<OrbitAppSettings>(File.ReadAllText(OrbitSettingsPath))
+                    ?? throw new InvalidOperationException("Plik ustawień Orbit jest pusty lub nieprawidłowy.");
+                if (!string.IsNullOrWhiteSpace(settings.ApiUrl))
+                    TxtOrbitApiUrl.Text = settings.ApiUrl;
+                TxtOrbitCertificatePath.Text = settings.TrustedCertificatePath ?? string.Empty;
+                ConfigureOrbitClient();
+            }
+            catch (Exception ex)
+            {
+                TxtOrbitStatus.Text = "Błąd ustawień Orbit";
+                System.Windows.MessageBox.Show("Nie udało się wczytać ustawień Orbit: " + ex.Message, "Orbit");
+            }
+        }
+
+        private void ConfigureOrbitClient()
+        {
+            _orbitApi.Configure(TxtOrbitApiUrl.Text, TxtOrbitCertificatePath.Text);
         }
 
         private void OrbitOpenWeb_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                _orbitApi.Configure(TxtOrbitApiUrl.Text);
+                ConfigureOrbitClient();
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = _orbitApi.BaseUrl,
@@ -249,7 +291,7 @@ namespace HomelabControlCenter
             try
             {
                 TxtOrbitStatus.Text = "Łączenie...";
-                _orbitApi.Configure(TxtOrbitApiUrl.Text);
+                ConfigureOrbitClient();
                 await _orbitApi.LoginAsync(TxtOrbitEmail.Text.Trim(), TxtOrbitPassword.Password);
                 await RefreshOrbitContainersAsync();
                 TxtOrbitStatus.Text = $"Połączono • {OrbitContainers.Count} kont.";
@@ -772,7 +814,7 @@ namespace HomelabControlCenter
         {
             if (!TryParseNetwork(TxtScanSubnet.Text.Trim(), out uint networkAddress, out uint broadcastAddress, out int prefixLength))
             {
-                System.Windows.MessageBox.Show("Podaj poprawną podsieć, np. 192.0.2.0/24.", "Nieprawidłowa podsieć", MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show("Podaj poprawną podsieć w formacie adres/prefiks.", "Nieprawidłowa podsieć", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -900,7 +942,7 @@ namespace HomelabControlCenter
 
         private async void BtnToolPing_Click(object sender, RoutedEventArgs e)
         {
-            string target = ShowDevLabInput("Ping Test", "Podaj adres IP lub domenę do spingowania:", "8.8.8.8");
+            string target = ShowDevLabInput("Ping Test", "Podaj adres IP lub domenę do spingowania:");
             if (!string.IsNullOrEmpty(target))
             {
                 TxtTerminalOutput.Text += "[TOOL] Uruchamianie ping dla " + target + "...\n";
@@ -910,7 +952,7 @@ namespace HomelabControlCenter
 
         private async void BtnToolTraceroute_Click(object sender, RoutedEventArgs e)
         {
-            string target = ShowDevLabInput("Traceroute Test", "Podaj cel trasowania (IP / domena):", "1.1.1.1");
+            string target = ShowDevLabInput("Traceroute Test", "Podaj cel trasowania (IP / domena):");
             if (!string.IsNullOrEmpty(target))
             {
                 await RunSshCommandAsync("traceroute " + target);
@@ -938,7 +980,7 @@ namespace HomelabControlCenter
 
         private async void BtnToolMultiPing_Click(object sender, RoutedEventArgs e)
         {
-            string target = ShowDevLabInput("Multi-Ping Test", "Podaj adres IP lub domenę:", "1.1.1.1");
+            string target = ShowDevLabInput("Multi-Ping Test", "Podaj adres IP lub domenę:");
             if (string.IsNullOrWhiteSpace(target)) return;
 
             TxtNetworkScanOutput.Text = "[MULTI-PING] Testowanie " + target + "...\n\n";
@@ -1022,6 +1064,12 @@ namespace HomelabControlCenter
         }
 
         private void BtnClearToolOutput_Click(object sender, RoutedEventArgs e) => TxtNetworkScanOutput.Text = "Wyczyszczono.\n";
+
+        private sealed class OrbitAppSettings
+        {
+            public string ApiUrl { get; set; } = string.Empty;
+            public string? TrustedCertificatePath { get; set; }
+        }
     }
 
     public class ServerNode

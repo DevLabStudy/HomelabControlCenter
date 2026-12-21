@@ -1,131 +1,63 @@
-[CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter()]
+    [Parameter(Mandatory = $true)]
     [ValidateNotNullOrEmpty()]
-    [string]$DnsName = 'localhost',
+    [string]$DnsName,
 
-    [Parameter()]
-    [string[]]$AdditionalDnsNames = @(),
+    [string]$IPAddress,
 
-    [Parameter()]
-    [string]$CertificatePath = '',
-
-    [Parameter()]
-    [string]$PrivateKeyPath = '',
-
-    [Parameter()]
-    [string]$CaUrl = '',
-
-    [Parameter()]
-    [string]$CaPath = '',
-
-    [Parameter()]
-    [string]$Provisioner = '',
-
-    [Parameter()]
-    [ValidateRange(1, 87600)]
-    [int]$ValidityHours = 8760,
-
-    [switch]$Force
+    [string]$OutputDirectory = ".\certificates"
 )
 
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = "Stop"
 
-$localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-if ([string]::IsNullOrWhiteSpace($localAppData)) {
-    throw 'Cannot determine the LocalAppData directory.'
-}
+$outputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
+New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 
-$appDirectory = Join-Path $localAppData 'HomelabControlCenter'
-$settingsPath = Join-Path $appDirectory 'settings.json'
+$ca = New-SelfSignedCertificate `
+    -Type Custom `
+    -Subject "CN=HomeLab Control Center Local CA" `
+    -CertStoreLocation "Cert:\CurrentUser\My" `
+    -KeyAlgorithm RSA `
+    -KeyLength 3072 `
+    -HashAlgorithm SHA256 `
+    -KeyUsage CertSign, CRLSign, DigitalSignature `
+    -KeyExportPolicy NonExportable `
+    -NotAfter (Get-Date).AddYears(10) `
+    -TextExtension @("2.5.29.19={critical}{text}ca=1&pathlength=0")
 
-if ([string]::IsNullOrWhiteSpace($CaUrl) -or [string]::IsNullOrWhiteSpace($CaPath)) {
-    if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) {
-        throw ('Settings file "{0}" was not found. Save the CA URL and path in the app or pass -CaUrl and -CaPath.' -f $settingsPath)
+$sanEntries = @("DNS=$DnsName")
+if (-not [string]::IsNullOrWhiteSpace($IPAddress)) {
+    $parsedAddress = $null
+    if (-not [System.Net.IPAddress]::TryParse($IPAddress, [ref]$parsedAddress)) {
+        throw "Nieprawidłowy adres IP: $IPAddress"
     }
-
-    $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
-    if ([string]::IsNullOrWhiteSpace($CaUrl)) {
-        $CaUrl = [string]$settings.caUrl
-    }
-    if ([string]::IsNullOrWhiteSpace($CaPath)) {
-        $CaPath = [string]$settings.caPath
-    }
+    $sanEntries += "IPAddress=$IPAddress"
 }
 
-$parsedCaUrl = $null
-if (-not [Uri]::TryCreate($CaUrl, [UriKind]::Absolute, [ref]$parsedCaUrl) -or
-    ($parsedCaUrl.Scheme -ne [Uri]::UriSchemeHttp -and $parsedCaUrl.Scheme -ne [Uri]::UriSchemeHttps)) {
-    throw 'The CA URL must be a valid HTTP or HTTPS URL.'
-}
+$serverCertificate = New-SelfSignedCertificate `
+    -Type Custom `
+    -Subject "CN=$DnsName" `
+    -CertStoreLocation "Cert:\CurrentUser\My" `
+    -Signer $ca `
+    -KeyAlgorithm RSA `
+    -KeyLength 3072 `
+    -HashAlgorithm SHA256 `
+    -KeyUsage DigitalSignature, KeyEncipherment `
+    -KeyExportPolicy Exportable `
+    -NotAfter (Get-Date).AddYears(2) `
+    -TextExtension @(
+        "2.5.29.17={text}$($sanEntries -join '&')",
+        "2.5.29.37={text}1.3.6.1.5.5.7.3.1",
+        "2.5.29.19={critical}{text}ca=0"
+    )
 
-$CaPath = [Environment]::ExpandEnvironmentVariables($CaPath.Trim())
-if (-not (Test-Path -LiteralPath $CaPath -PathType Leaf)) {
-    throw 'The CA root certificate specified by CaPath does not exist.'
-}
+$caPath = Join-Path $outputPath "homelab-local-ca.cer"
+$serverPath = Join-Path $outputPath "homelab-server.pfx"
+$pfxPassword = Read-Host "Ustaw hasło chroniące klucz prywatny certyfikatu serwera" -AsSecureString
 
-if ([string]::IsNullOrWhiteSpace($CertificatePath)) {
-    $CertificatePath = Join-Path $appDirectory 'certs\localhost.crt'
-}
-if ([string]::IsNullOrWhiteSpace($PrivateKeyPath)) {
-    $PrivateKeyPath = Join-Path $appDirectory 'certs\localhost.key'
-}
+Export-Certificate -Cert $ca -FilePath $caPath -Type CERT -Force | Out-Null
+Export-PfxCertificate -Cert $serverCertificate -FilePath $serverPath -Password $pfxPassword | Out-Null
 
-$CertificatePath = [IO.Path]::GetFullPath($CertificatePath)
-$PrivateKeyPath = [IO.Path]::GetFullPath($PrivateKeyPath)
-$outputDirectory = Split-Path -Parent $CertificatePath
-$keyDirectory = Split-Path -Parent $PrivateKeyPath
-
-if ([string]::Equals($CertificatePath, $PrivateKeyPath, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'The certificate and private key paths must be different.'
-}
-
-if (-not $Force) {
-    if (Test-Path -LiteralPath $CertificatePath) {
-        throw ('Certificate "{0}" already exists. Use -Force to replace it.' -f $CertificatePath)
-    }
-    if (Test-Path -LiteralPath $PrivateKeyPath) {
-        throw ('Private key "{0}" already exists. Use -Force to replace it.' -f $PrivateKeyPath)
-    }
-}
-
-$step = Get-Command step -CommandType Application -ErrorAction SilentlyContinue
-if ($null -eq $step) {
-    throw 'The step command was not found. Install Smallstep CLI and add it to PATH.'
-}
-
-New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-if ($keyDirectory -ne $outputDirectory) {
-    New-Item -ItemType Directory -Path $keyDirectory -Force | Out-Null
-}
-
-$resolvedCaPath = (Resolve-Path -LiteralPath $CaPath).Path
-$arguments = @(
-    'ca', 'certificate',
-    $DnsName,
-    $CertificatePath,
-    $PrivateKeyPath,
-    '--ca-url', $CaUrl,
-    '--root', $resolvedCaPath,
-    '--not-after', "$ValidityHours`h"
-)
-
-foreach ($name in ($AdditionalDnsNames | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
-    $arguments += @('--san', $name.Trim())
-}
-if (-not [string]::IsNullOrWhiteSpace($Provisioner)) {
-    $arguments += @('--provisioner', $Provisioner.Trim())
-}
-if ($Force) {
-    $arguments += '--force'
-}
-
-if ($PSCmdlet.ShouldProcess($CertificatePath, 'Create a local TLS certificate through the configured CA')) {
-    & $step.Source @arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "The step command exited with code $LASTEXITCODE."
-    }
-    Write-Output "Certyfikat: $CertificatePath"
-    Write-Output "Klucz prywatny: $PrivateKeyPath"
-}
+Write-Host "Certyfikat CA (publiczny): $caPath"
+Write-Host "Certyfikat serwera (z kluczem prywatnym): $serverPath"
+Write-Host "Klucz CA pozostaje nieeksportowalny w magazynie CurrentUser\My."

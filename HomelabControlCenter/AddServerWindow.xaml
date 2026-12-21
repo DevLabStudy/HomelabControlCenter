@@ -14,7 +14,7 @@
             <TextBox x:Name="TxtServerName" Text="Proxmox VE" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
 
             <TextBlock Text="Adres IP / Hostname:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
-            <TextBox x:Name="TxtServerIp" Text="" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
+            <TextBox x:Name="TxtServerIp" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
 
             <TextBlock Text="Użytkownik SSH:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
             <TextBox x:Name="TxtServerUser" Text="root" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
