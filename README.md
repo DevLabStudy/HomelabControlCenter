@@ -96,7 +96,7 @@ HomelabControlCenter\bin\Release\net10.0-windows\win-x64\publish
 .\build-installer.ps1
 ```
 
-Skrypt publikuje Release `win-x64`, znajduje `ISCC.exe` w `PATH` i typowych folderach Inno Setup oraz kompiluje `artifacts\installer\HomelabControlCenter-v1.1.0-win-x64-Setup.exe`. Definicja instalatora znajduje się w `installer\HomelabControlCenter.iss`. Instalacja tworzy wpis w **Aplikacje**, skrót w Menu Start, opcjonalny skrót na Pulpicie i deinstalator `unins000.exe`.
+Skrypt publikuje Release `win-x64`, znajduje `ISCC.exe` w `PATH` i typowych folderach Inno Setup oraz kompiluje `artifacts\installer\HomelabControlCenter-v1.1.1-win-x64-Setup.exe`. Definicja instalatora znajduje się w `installer\HomelabControlCenter.iss`. Instalacja tworzy wpis w **Aplikacje**, skrót w Menu Start, opcjonalny skrót na Pulpicie i deinstalator `unins000.exe`.
 
 ## Aplikacja mobilna
 

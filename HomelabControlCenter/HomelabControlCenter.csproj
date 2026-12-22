@@ -8,7 +8,7 @@
         <UseWindowsForms>true</UseWindowsForms>
         <ImplicitUsings>disable</ImplicitUsings> <!-- WYŁĄCZENIE AUTOMATYCZNYCH USINGS -->
         <ApplicationIcon>devlab_icon.ico</ApplicationIcon>
-        <Version>1.1.0</Version>
+        <Version>1.1.1</Version>
     </PropertyGroup>
 
     <ItemGroup>

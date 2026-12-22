@@ -4,7 +4,7 @@
 #endif
 
 #define AppName "Homelab Control Center"
-#define AppVersion "1.1.0"
+#define AppVersion "1.1.1"
 #define AppPublisher "DevLabStudy"
 #define AppExeName "HomelabControlCenter.exe"
 #define AppIdGuid "B1A2F8C0-4D0A-4C92-9D30-0B17CC000001"
@@ -21,7 +21,7 @@ AppUpdatesURL=https://github.com/DevLabStudy/HomelabControlCenter
 DefaultDirName={autopf}\Homelab Control Center
 DefaultGroupName=Homelab Control Center
 OutputDir=..\artifacts\installer
-OutputBaseFilename=HomelabControlCenter-v1.1.0-win-x64-Setup
+OutputBaseFilename=HomelabControlCenter-v1.1.1-win-x64-Setup
 SetupIconFile=..\HomelabControlCenter\devlab_icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}

@@ -83,7 +83,7 @@ Przykładowa odpowiedź `200`:
 {
   "status": "ok",
   "app": "HomelabControlCenter",
-  "version": "1.1.0"
+  "version": "1.1.1"
 }
 ```
 

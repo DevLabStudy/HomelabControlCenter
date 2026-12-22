@@ -8,7 +8,7 @@ $root = $PSScriptRoot
 $project = Join-Path $root "HomelabControlCenter\HomelabControlCenter.csproj"
 $publishDirectory = Join-Path $root "HomelabControlCenter\bin\Release\net10.0-windows\win-x64\publish"
 $installerScript = Join-Path $root "installer\HomelabControlCenter.iss"
-$setupPath = Join-Path $root "artifacts\installer\HomelabControlCenter-v1.1.0-win-x64-Setup.exe"
+$setupPath = Join-Path $root "artifacts\installer\HomelabControlCenter-v1.1.1-win-x64-Setup.exe"
 
 if (-not $SkipPublish) {
     Write-Host "Publishing Homelab Control Center (Release, win-x64)..." -ForegroundColor Cyan

@@ -34,6 +34,8 @@ using Renci.SshNet;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 using MessageBoxButton = System.Windows.MessageBoxButton;
+using MessageBox = System.Windows.MessageBox;
+using MessageBoxResult = System.Windows.MessageBoxResult;
 
 namespace HomelabControlCenter
 {
@@ -48,6 +50,7 @@ namespace HomelabControlCenter
         private readonly ConfigurationStore _configurationStore = new();
         private readonly EventLogService _eventLog = new();
         private readonly WindowsIntegrationService _windowsIntegration = new();
+        private readonly GitHubUpdateService _updateService = new();
         private readonly SemaphoreSlim _refreshLock = new(1, 1);
         private readonly DispatcherTimer _refreshTimer = new();
         private MobileApiService _mobileApi = null!;
@@ -83,6 +86,8 @@ namespace HomelabControlCenter
             _refreshTimer.Tick += RefreshTimer_Tick;
             Closing += MainWindow_Closing;
             Closed += MainWindow_Closed;
+            TxtPoweredByOrbit.Text =
+                $"Powered by Orbit • v{GitHubUpdateService.CurrentVersion.Major}.{GitHubUpdateService.CurrentVersion.Minor}.{GitHubUpdateService.CurrentVersion.Build}";
         }
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -104,7 +109,20 @@ namespace HomelabControlCenter
             StartRefreshTimer();
             await RefreshStatusesAsync();
             if (_configuration.Mobile.Enabled)
-                await StartMobileApiAsync();
+            {
+                try
+                {
+                    await StartMobileApiAsync();
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("ERROR", $"Automatyczny start serwera mobilnego: {ex.Message}");
+                    ShowToast("Serwer mobilny nie został uruchomiony", ex.Message, true);
+                }
+            }
+
+            if (_configuration.Updates.CheckOnStartup)
+                await CheckForUpdatesAsync(showNoUpdate: false);
         }
 
         private string ShowDevLabInput(string title, string prompt, string defaultValue = "")
@@ -409,6 +427,56 @@ namespace HomelabControlCenter
             ShowToast("Serwer mobilny zatrzymany", "Połączenia zostały zamknięte.");
         }
 
+        private async void BtnCheckForUpdates_Click(object sender, RoutedEventArgs e) =>
+            await CheckForUpdatesAsync(showNoUpdate: true);
+
+        private async Task CheckForUpdatesAsync(bool showNoUpdate)
+        {
+            try
+            {
+                TxtUpdateStatus.Text = "Sprawdzanie dostępności aktualizacji...";
+                var result = await _updateService.CheckAsync(
+                    ChkIncludePrereleases.IsChecked == true);
+                if (!result.IsUpdateAvailable || result.Release == null)
+                {
+                    TxtUpdateStatus.Text =
+                        $"Masz aktualną wersję {FormatVersion(result.CurrentVersion)}.";
+                    if (showNoUpdate)
+                        ShowToast("Brak nowych aktualizacji", TxtUpdateStatus.Text);
+                    return;
+                }
+
+                string tag = result.Release.TagName;
+                TxtUpdateStatus.Text = $"Dostępna aktualizacja {tag}.";
+                var choice = MessageBox.Show(
+                    $"Dostępna jest wersja {tag}.\n\nPobrać, zweryfikować i zainstalować ją teraz?",
+                    "Aktualizacja Homelab Control Center",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (choice != MessageBoxResult.Yes)
+                    return;
+
+                TxtUpdateStatus.Text = $"Pobieranie i weryfikowanie {tag}...";
+                string installerPath = await _updateService.DownloadAndVerifyAsync(result.Release);
+                GitHubUpdateService.StartElevatedInstaller(installerPath);
+
+                _exitRequested = true;
+                if (_sshClient?.IsConnected == true)
+                    _sshClient.Disconnect();
+                await _mobileApi.StopAsync();
+                Close();
+            }
+            catch (Exception ex)
+            {
+                TxtUpdateStatus.Text = $"Sprawdzanie aktualizacji nie powiodło się: {ex.Message}";
+                LogEvent("ERROR", $"Aktualizacja: {ex.Message}");
+                ShowToast("Nie sprawdzono aktualizacji", ex.Message, true);
+            }
+        }
+
+        private static string FormatVersion(Version version) =>
+            $"{version.Major}.{version.Minor}.{Math.Max(version.Build, 0)}";
+
         private async void BtnRevokeDevice_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement { Tag: string deviceId })
@@ -558,6 +626,7 @@ namespace HomelabControlCenter
             _refreshTimer.Stop();
             await _mobileApi.DisposeAsync();
             _orbitApi.Dispose();
+            _updateService.Dispose();
             _windowsIntegration.Dispose();
         }
 
@@ -571,10 +640,6 @@ namespace HomelabControlCenter
                 if (content.Contains("Jasny"))
                 {
                     ApplicationThemeManager.Apply(ApplicationTheme.Light);
-                }
-                else if (content.Contains("Systemowy"))
-                {
-                    ApplicationThemeManager.Apply(ApplicationTheme.Dark);
                 }
                 else
                 {
@@ -625,6 +690,8 @@ namespace HomelabControlCenter
             try
             {
                 _configuration = await _configurationStore.LoadAsync();
+                _configuration.Ssh ??= new SshConfiguration();
+                _configuration.Updates ??= new UpdateConfiguration();
                 if (!File.Exists(ConfigurationStore.ConfigurationPath) && File.Exists(OrbitSettingsPath))
                 {
                     var legacy = JsonSerializer.Deserialize<OrbitConfiguration>(
@@ -651,8 +718,15 @@ namespace HomelabControlCenter
                 TxtRefreshInterval.Text = _configuration.Monitoring.RefreshIntervalSeconds.ToString();
                 ChkMinimizeToTray.IsChecked = _configuration.Desktop.MinimizeToTray;
                 ChkStartWithWindows.IsChecked = WindowsIntegrationService.StartWithWindows;
+                CmbAppTheme.SelectedIndex =
+                    string.Equals(_configuration.Desktop.Theme, "Light", StringComparison.OrdinalIgnoreCase)
+                        ? 1
+                        : 0;
                 ChkMobileApiEnabled.IsChecked = _configuration.Mobile.Enabled;
                 TxtMobileApiPort.Text = _configuration.Mobile.Port.ToString();
+                TxtSshTimeout.Text = _configuration.Ssh.TimeoutSeconds.ToString();
+                ChkUpdatesOnStartup.IsChecked = _configuration.Updates.CheckOnStartup;
+                ChkIncludePrereleases.IsChecked = _configuration.Updates.IncludePrereleases;
                 ConfigureOrbitClient();
             }
             catch (Exception ex)
@@ -672,6 +746,9 @@ namespace HomelabControlCenter
             if (!int.TryParse(TxtMobileApiPort.Text, out int mobilePort))
                 mobilePort = 8443;
             mobilePort = Math.Clamp(mobilePort, 1024, 65535);
+            if (!int.TryParse(TxtSshTimeout.Text, out int sshTimeout))
+                sshTimeout = 15;
+            sshTimeout = Math.Clamp(sshTimeout, 1, 300);
 
             bool startWithWindows = ChkStartWithWindows.IsChecked == true;
             WindowsIntegrationService.SetStartWithWindows(startWithWindows);
@@ -698,17 +775,28 @@ namespace HomelabControlCenter
                 Desktop = new DesktopConfiguration
                 {
                     MinimizeToTray = ChkMinimizeToTray.IsChecked == true,
-                    StartWithWindows = startWithWindows
+                    StartWithWindows = startWithWindows,
+                    Theme = CmbAppTheme.SelectedIndex == 1 ? "Light" : "Dark"
                 },
                 Mobile = new MobileConfiguration
                 {
                     Enabled = ChkMobileApiEnabled.IsChecked == true,
                     Port = mobilePort
+                },
+                Ssh = new SshConfiguration
+                {
+                    TimeoutSeconds = sshTimeout
+                },
+                Updates = new UpdateConfiguration
+                {
+                    CheckOnStartup = ChkUpdatesOnStartup.IsChecked == true,
+                    IncludePrereleases = ChkIncludePrereleases.IsChecked == true
                 }
             };
 
             TxtRefreshInterval.Text = interval.ToString();
             TxtMobileApiPort.Text = mobilePort.ToString();
+            TxtSshTimeout.Text = sshTimeout.ToString();
             if (persistImmediately)
                 await _configurationStore.SaveAsync(_configuration);
         }
@@ -897,7 +985,7 @@ namespace HomelabControlCenter
         private void BtnNavSettings_Click(object sender, RoutedEventArgs e)
         {
             ShowView(ViewSettings);
-            ResetNavButtons();
+            SetActiveButton(BtnNavSettings);
         }
 
         private void ResetNavButtons()
@@ -905,7 +993,8 @@ namespace HomelabControlCenter
             var normalBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#04060A"));
             var normalFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#8A94A6"));
 
-            Wpf.Ui.Controls.Button[] buttons = { BtnNavDashboard, BtnNavTools, BtnNavDocker, BtnNavDiagnostics, BtnNavContact };
+            Wpf.Ui.Controls.Button[] buttons =
+                { BtnNavDashboard, BtnNavTools, BtnNavDocker, BtnNavDiagnostics, BtnNavContact, BtnNavSettings };
 
             foreach (var btn in buttons)
             {
@@ -1057,7 +1146,9 @@ namespace HomelabControlCenter
             {
                 try
                 {
+                    int timeoutSeconds = Math.Clamp(_configuration.Ssh.TimeoutSeconds, 1, 300);
                     _sshClient = new SshClient(_selectedServer.IpAddress, _selectedServer.Username, password);
+                    _sshClient.ConnectionInfo.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
                     _sshClient.Connect();
 
                     Dispatcher.Invoke(() =>
@@ -1101,6 +1192,8 @@ namespace HomelabControlCenter
                 try
                 {
                     var cmd = _sshClient.CreateCommand(command);
+                    cmd.CommandTimeout = TimeSpan.FromSeconds(
+                        Math.Clamp(_configuration.Ssh.TimeoutSeconds, 1, 300));
                     string res = cmd.Execute();
                     Dispatcher.Invoke(() =>
                     {

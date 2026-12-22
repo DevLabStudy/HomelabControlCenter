@@ -79,50 +79,57 @@
                             <TextBlock Text="DEVLABSTUDY" Foreground="White" FontSize="18" FontWeight="Black" VerticalAlignment="Center"/>
                         </StackPanel>
 
-                        <ui:Button x:Name="BtnNavDashboard" Content="Infrastruktura" Margin="0,0,0,8" HorizontalAlignment="Stretch" Appearance="Primary" Background="#FF5500" BorderBrush="#FF5500" Foreground="White" Click="BtnNavDashboard_Click">
+                        <ui:Button x:Name="BtnNavDashboard" Content="Infrastruktura" Height="44" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Primary" Background="#FF5500" BorderBrush="#FF5500" Foreground="White" Click="BtnNavDashboard_Click">
                             <ui:Button.Icon>
                                 <ui:SymbolIcon Symbol="Server24"/>
                             </ui:Button.Icon>
                         </ui:Button>
 
-                        <ui:Button x:Name="BtnNavTools" Content="Narzędzia Sieciowe" Margin="0,0,0,8" HorizontalAlignment="Stretch" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavTools_Click">
+                        <ui:Button x:Name="BtnNavTools" Content="Narzędzia Sieciowe" Height="44" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavTools_Click">
                             <ui:Button.Icon>
                                 <ui:SymbolIcon Symbol="Wrench24"/>
                             </ui:Button.Icon>
                         </ui:Button>
 
-                        <ui:Button x:Name="BtnNavDocker" Content="Docker i Kontenery" Margin="0,0,0,8" HorizontalAlignment="Stretch" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavDocker_Click">
+                        <ui:Button x:Name="BtnNavDocker" Content="Docker i Kontenery" Height="44" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavDocker_Click">
                             <ui:Button.Icon>
                                 <ui:SymbolIcon Symbol="Cube24"/>
                             </ui:Button.Icon>
                         </ui:Button>
 
-                        <ui:Button x:Name="BtnNavDiagnostics" Content="Diagnostyka PC" Margin="0,0,0,8" HorizontalAlignment="Stretch" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavDiagnostics_Click">
+                        <ui:Button x:Name="BtnNavDiagnostics" Content="Diagnostyka PC" Height="44" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavDiagnostics_Click">
                             <ui:Button.Icon>
                                 <ui:SymbolIcon Symbol="Info24"/>
                             </ui:Button.Icon>
                         </ui:Button>
 
-                        <ui:Button x:Name="BtnNavContact" Content="Kontakt i Projekt" Margin="0,0,0,8" HorizontalAlignment="Stretch" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavContact_Click">
+                        <ui:Button x:Name="BtnNavContact" Content="Kontakt i Projekt" Height="44" Margin="0,0,0,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Secondary" Background="#04060A" Foreground="#8A94A6" Click="BtnNavContact_Click">
                             <ui:Button.Icon>
                                 <ui:SymbolIcon Symbol="ContactCard24"/>
                             </ui:Button.Icon>
                         </ui:Button>
                     </StackPanel>
 
-                    <DockPanel DockPanel.Dock="Bottom" Margin="4,0,4,5">
-                        <ui:Button x:Name="BtnReportBug" ToolTip="Zgłoś błąd / Support" Appearance="Secondary" Click="BtnReportBug_Click" Width="42" Height="42" Padding="0">
-                            <ui:Button.Icon>
-                                <ui:SymbolIcon Symbol="Warning24" Foreground="#FF5500"/>
-                            </ui:Button.Icon>
-                        </ui:Button>
-
-                        <ui:Button x:Name="BtnNavSettings" ToolTip="Ustawienia i Parowanie QR" Appearance="Secondary" Click="BtnNavSettings_Click" Width="42" Height="42" Padding="0" HorizontalAlignment="Right">
-                            <ui:Button.Icon>
-                                <ui:SymbolIcon Symbol="Settings24"/>
-                            </ui:Button.Icon>
-                        </ui:Button>
-                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,5">
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ui:Button x:Name="BtnReportBug" Grid.Column="0" ToolTip="Zgłoś błąd / Support" Appearance="Secondary" Click="BtnReportBug_Click" Width="42" Height="42" Padding="0">
+                                <ui:Button.Icon>
+                                    <ui:SymbolIcon Symbol="Warning24" Foreground="#FF5500"/>
+                                </ui:Button.Icon>
+                            </ui:Button>
+                            <ui:Button x:Name="BtnNavSettings" Grid.Column="2" ToolTip="Ustawienia i Parowanie QR" Appearance="Secondary" Click="BtnNavSettings_Click" Width="42" Height="42" Padding="0">
+                                <ui:Button.Icon>
+                                    <ui:SymbolIcon Symbol="Settings24"/>
+                                </ui:Button.Icon>
+                            </ui:Button>
+                        </Grid>
+                        <TextBlock x:Name="TxtPoweredByOrbit" Text="Powered by Orbit • v1.1.1" Foreground="#6F7B8F" FontSize="10" HorizontalAlignment="Center"/>
+                    </StackPanel>
                 </DockPanel>
             </Border>
 
@@ -532,11 +539,10 @@
                                     <ComboBox x:Name="CmbAppTheme" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,0,0,15" SelectionChanged="CmbAppTheme_SelectionChanged">
                                         <ComboBoxItem Content="Ciemny (Dark / Mica / DevLab Accent)"/>
                                         <ComboBoxItem Content="Jasny (Light Mode)"/>
-                                        <ComboBoxItem Content="Systemowy (Windows Default)"/>
                                     </ComboBox>
 
                                     <TextBlock Text="Domyślny timeout SSH (sekundy):" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>
-                                    <TextBox Text="15" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,20" BorderBrush="#162032"/>
+                                    <TextBox x:Name="TxtSshTimeout" Text="15" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,20" BorderBrush="#162032"/>
                                     <TextBlock Text="Automatyczne odświeżanie hostów (sekundy):" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
@@ -548,6 +554,10 @@
                                     </Grid>
                                     <CheckBox x:Name="ChkMinimizeToTray" Content="Po zamknięciu działaj w zasobniku" Foreground="White" IsChecked="True" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="ChkStartWithWindows" Content="Uruchamiaj razem z Windows" Foreground="White" Margin="0,0,0,15"/>
+                                    <CheckBox x:Name="ChkUpdatesOnStartup" Content="Sprawdzaj aktualizacje przy starcie" Foreground="White" IsChecked="True" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="ChkIncludePrereleases" Content="Uwzględniaj wersje przedpremierowe" Foreground="White" Margin="0,0,0,10"/>
+                                    <ui:Button Content="Sprawdź aktualizacje" Appearance="Secondary" HorizontalAlignment="Stretch" Padding="0,8" Click="BtnCheckForUpdates_Click" Margin="0,0,0,5"/>
+                                    <TextBlock x:Name="TxtUpdateStatus" Text="Aktualizacje: nie sprawdzono" Foreground="#6F7B8F" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,15"/>
                                     <TextBlock Text="Orbit API — adres panelu:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>
                                     <TextBox x:Name="TxtOrbitApiUrl" Text="http://localhost:5001" Background="#101726" Foreground="White" Padding="10,6" Margin="0,0,0,10" BorderBrush="#162032"/>
                                     <TextBlock Text="Konto Orbit — email:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,5"/>

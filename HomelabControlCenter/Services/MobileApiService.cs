@@ -66,9 +66,20 @@ public sealed class MobileApiService : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         await StopAsync();
+        if (port is < 1024 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(port), "Port musi być z zakresu 1024–65535.");
+        if (!IPAddress.TryParse(hostAddress, out var advertisedAddress) ||
+            advertisedAddress.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+            !IsLocalAddress(advertisedAddress))
+        {
+            throw new ArgumentException(
+                "Nie znaleziono skonfigurowanego adresu IPv4 na aktywnym interfejsie LAN.",
+                nameof(hostAddress));
+        }
+
         Port = port;
-        HostAddress = hostAddress;
-        _certificate = GetOrCreateCertificate();
+        HostAddress = advertisedAddress.ToString();
+        _certificate = GetOrCreateCertificate(advertisedAddress);
         _devices = await LoadDevicesAsync(cancellationToken);
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -127,7 +138,16 @@ public sealed class MobileApiService : IAsyncDisposable
         application.Map("/api/v1/ws", HandleWebSocketAsync);
 
         _application = application;
-        await _application.StartAsync(cancellationToken);
+        try
+        {
+            await _application.StartAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException)
+        {
+            await StopAsync();
+            throw new InvalidOperationException(
+                $"Nie można uruchomić HTTPS na porcie {port}. Port może być zajęty albo Windows blokuje nasłuch.", ex);
+        }
     }
 
     public async Task StopAsync()
@@ -147,6 +167,10 @@ public sealed class MobileApiService : IAsyncDisposable
     {
         if (!IsRunning)
             throw new InvalidOperationException("Serwer mobilny nie jest uruchomiony.");
+        if (string.IsNullOrWhiteSpace(HostAddress) ||
+            Port is < 1024 or > 65535 ||
+            CertificateFingerprint.Length != 64)
+            throw new InvalidOperationException("Dane serwera mobilnego są niespójne; uruchom serwer ponownie.");
 
         _pairingToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
         _pairingExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
@@ -315,7 +339,7 @@ public sealed class MobileApiService : IAsyncDisposable
             CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private static X509Certificate2 GetOrCreateCertificate()
+    private static X509Certificate2 GetOrCreateCertificate(IPAddress hostAddress)
     {
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadWrite);
@@ -324,7 +348,9 @@ public sealed class MobileApiService : IAsyncDisposable
             .Cast<X509Certificate2>()
             .FirstOrDefault(certificate =>
                 certificate.FriendlyName == CertificateFriendlyName &&
-                certificate.HasPrivateKey);
+                certificate.HasPrivateKey &&
+                certificate.NotAfter > DateTime.Now.AddMonths(1) &&
+                CertificateContainsIpAddress(certificate, hostAddress));
         if (existing != null)
             return new X509Certificate2(existing);
 
@@ -351,6 +377,8 @@ public sealed class MobileApiService : IAsyncDisposable
         {
             san.AddIpAddress(address);
         }
+        if (!Dns.GetHostAddresses(Dns.GetHostName()).Contains(hostAddress))
+            san.AddIpAddress(hostAddress);
         request.CertificateExtensions.Add(san.Build());
 
         using var created = request.CreateSelfSigned(
@@ -360,6 +388,23 @@ public sealed class MobileApiService : IAsyncDisposable
         store.Add(created);
         return new X509Certificate2(created);
     }
+
+    private static bool IsLocalAddress(IPAddress address) =>
+        Dns.GetHostAddresses(Dns.GetHostName()).Contains(address);
+
+    private static bool CertificateContainsIpAddress(X509Certificate2 certificate, IPAddress address)
+    {
+        var extension = certificate.Extensions
+            .OfType<X509Extension>()
+            .FirstOrDefault(item => item.Oid?.Value == "2.5.29.17");
+        return extension != null &&
+            extension.Format(true).Contains(address.ToString(), StringComparison.Ordinal);
+    }
+
+    public string GetDiagnostics() =>
+        IsRunning
+            ? $"HTTPS aktywny: https://{HostAddress}:{Port}; SHA-256 certyfikatu: {CertificateFingerprint}"
+            : "Serwer mobilny zatrzymany.";
 
     private static string DevicesPath => Path.Combine(
         ConfigurationStore.DataDirectory, "mobile-devices.json");

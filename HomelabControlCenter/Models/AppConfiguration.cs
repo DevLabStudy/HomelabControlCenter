@@ -12,6 +12,8 @@ public sealed class AppConfiguration
     public MonitoringConfiguration Monitoring { get; set; } = new();
     public DesktopConfiguration Desktop { get; set; } = new();
     public MobileConfiguration Mobile { get; set; } = new();
+    public SshConfiguration Ssh { get; set; } = new();
+    public UpdateConfiguration Updates { get; set; } = new();
 }
 
 public sealed class ServerConfiguration
@@ -38,12 +40,24 @@ public sealed class DesktopConfiguration
 {
     public bool MinimizeToTray { get; set; } = true;
     public bool StartWithWindows { get; set; }
+    public string Theme { get; set; } = "Dark";
 }
 
 public sealed class MobileConfiguration
 {
     public bool Enabled { get; set; }
     public int Port { get; set; } = 8443;
+}
+
+public sealed class SshConfiguration
+{
+    public int TimeoutSeconds { get; set; } = 15;
+}
+
+public sealed class UpdateConfiguration
+{
+    public bool CheckOnStartup { get; set; } = true;
+    public bool IncludePrereleases { get; set; }
 }
 
 public sealed class PortableConfiguration
@@ -53,6 +67,8 @@ public sealed class PortableConfiguration
     public List<ServerConfiguration> Hosts { get; set; } = new();
     public OrbitConfiguration Orbit { get; set; } = new();
     public MonitoringConfiguration Monitoring { get; set; } = new();
+    public SshConfiguration Ssh { get; set; } = new();
+    public UpdateConfiguration Updates { get; set; } = new();
 
     [JsonIgnore]
     public string SecurityNotice => "Plik nie zawiera haseł, tokenów API ani kluczy prywatnych.";
