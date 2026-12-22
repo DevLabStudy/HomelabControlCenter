@@ -18,7 +18,7 @@
     <ItemGroup>
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="SSH.NET" Version="2026.0.1" />
-        <PackageReference Include="System.Management" Version="9.0.0" />
+        <PackageReference Include="System.Management" Version="11.0.1" />
         <PackageReference Include="WPF-UI" Version="3.0.5" />
         <PackageReference Include="QRCoder" Version="1.10.0" />
     </ItemGroup>
