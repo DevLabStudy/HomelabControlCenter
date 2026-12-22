@@ -19,6 +19,7 @@
 - powiadomienia toast, log zdarzeń i zasobnik systemowy,
 - autostart z Windows, import/eksport JSON bez sekretów,
 - lokalny HTTPS API i bezpieczne parowanie przez prawdziwy kod QR,
+- sprawdzanie GitHub Releases i auto-update z weryfikacją rozmiaru oraz SHA-256,
 - gotowy skrypt instalatora Inno Setup.
 
 ## Wymagania
@@ -102,10 +103,21 @@ Skrypt publikuje Release `win-x64`, znajduje `ISCC.exe` w `PATH` i typowych fold
 
 Pełny opis formatu QR, parowania, TLS, endpointów i WebSocket znajduje się w [`docs/MOBILE_PROTOCOL.md`](docs/MOBILE_PROTOCOL.md).
 
+## Aktualizacje aplikacji
+
+Domyślnie po uruchomieniu aplikacja sprawdza stabilne wydania z repozytorium
+`DevLabStudy/HomelabControlCenter`. Wersje prerelease są ignorowane, chyba że
+użytkownik włączy tę opcję w ustawieniach. Ręczne sprawdzanie jest dostępne przy
+przycisku **Sprawdź aktualizacje**. Instalator jest pobierany do katalogu
+tymczasowego, a aktualizacja nie rozpoczyna się, dopóki rozmiar i suma z
+`SHA256SUMS.txt` nie zostaną zweryfikowane. Brak internetu, rate limit GitHub
+albo niepełny Release są raportowane w UI bez zamykania aplikacji.
+
 ## Repozytoria
 
 - Orbit Control: https://github.com/DevLabStudy/orbit
 - Homelab Control Center: https://github.com/DevLabStudy/HomelabControlCenter
+- Homelab Control Center Mobile: https://github.com/DevLabStudy/HomelabControlCenterMobile
 - Kontakt i wsparcie: https://devlabstudy.ovh
 
 ## Licencja
