@@ -24,6 +24,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using QRCoder;
+using HomelabControlCenter.Services;
 
 // Jawne aliasy eliminujące konflikt między WPF a WPF-UI oraz System
 using WpfTextBox = System.Windows.Controls.TextBox;
@@ -1185,6 +1186,19 @@ namespace HomelabControlCenter
                 {
                     int timeoutSeconds = Math.Clamp(_configuration.Ssh.TimeoutSeconds, 1, 300);
                     _sshClient = new SshClient(_selectedServer.IpAddress, _selectedServer.Username, password);
+                    // TOFU: zapamiętaj odcisk klucza hosta przy 1. połączeniu, odrzuć przy zmianie.
+                    string hostForKey = _selectedServer.IpAddress;
+                    new KnownHostsStore().Attach(_sshClient, hostForKey, 22, (verdict, fingerprint, known) =>
+                    {
+                        string msg = verdict switch
+                        {
+                            HostKeyVerdict.NewHostTrusted => "[SSH] Nowy host – zapisano odcisk klucza: " + fingerprint + "\n",
+                            HostKeyVerdict.Mismatch => "[SSH BŁĄD] ODCISK KLUCZA HOSTA SIĘ ZMIENIŁ (możliwy atak MITM)!\n    zapisany: " + known + "\n    otrzymany: " + fingerprint + "\n    Połączenie przerwane. Jeśli zmiana jest zamierzona, usuń wpis z " + System.IO.Path.Combine(ConfigurationStore.DataDirectory, "known_hosts.json") + "\n",
+                            _ => string.Empty
+                        };
+                        if (msg.Length > 0)
+                            Dispatcher.Invoke(() => TxtTerminalOutput.Text += msg);
+                    });
                     _sshClient.ConnectionInfo.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
                     _sshClient.Connect();
 
@@ -1594,11 +1608,25 @@ namespace HomelabControlCenter
             return string.Join(".", (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255);
         }
 
+        private bool TryValidateHost(string input, string title, out string normalized)
+        {
+            if (SshInputValidator.IsValidHostOrIp(input, out normalized)) return true;
+            ShowToolInputError(title, "Nieprawidłowy adres IP lub nazwa hosta. Dozwolone: poprawny IPv4/IPv6 albo nazwa domenowa (litery, cyfry, '-', '.').");
+            return false;
+        }
+
+        private void ShowToolInputError(string title, string message)
+        {
+            TxtTerminalOutput.Text += "[TOOL BŁĄD] " + message + "\n";
+            MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
         private async void BtnToolPing_Click(object sender, RoutedEventArgs e)
         {
             string target = ShowDevLabInput("Ping Test", "Podaj adres IP lub domenę do spingowania:");
             if (!string.IsNullOrEmpty(target))
             {
+                if (!TryValidateHost(target, "Ping Test", out target)) return;
                 TxtTerminalOutput.Text += "[TOOL] Uruchamianie ping dla " + target + "...\n";
                 await RunSshCommandAsync("ping -c 4 " + target);
             }
@@ -1609,6 +1637,7 @@ namespace HomelabControlCenter
             string target = ShowDevLabInput("Traceroute Test", "Podaj cel trasowania (IP / domena):");
             if (!string.IsNullOrEmpty(target))
             {
+                if (!TryValidateHost(target, "Traceroute Test", out target)) return;
                 await RunSshCommandAsync("traceroute " + target);
             }
         }
@@ -1616,6 +1645,7 @@ namespace HomelabControlCenter
         private async void BtnToolIperf_Click(object sender, RoutedEventArgs e)
         {
             string serverIp = ShowDevLabInput("iPerf3 Test", "Podaj IP serwera iPerf3 (lub pozostaw puste dla wersji):", "");
+            if (!string.IsNullOrWhiteSpace(serverIp) && !TryValidateHost(serverIp, "iPerf3 Test", out serverIp)) return;
             string cmd = string.IsNullOrWhiteSpace(serverIp) ? "iperf3 -v" : "iperf3 -c " + serverIp;
             await RunSshCommandAsync(cmd);
         }
@@ -1624,6 +1654,11 @@ namespace HomelabControlCenter
         {
             string size = ShowDevLabInput("Disk Benchmark (fio)", "Rozmiar pliku testowego I/O (np. 64M, 128M):", "64M");
             if (string.IsNullOrWhiteSpace(size)) size = "64M";
+            if (!SshInputValidator.IsValidFioSize(size, out size))
+            {
+                ShowToolInputError("Disk Benchmark (fio)", "Nieprawidłowy rozmiar. Użyj formatu: liczba + K/M/G/T, np. 64M, 512M, 1G.");
+                return;
+            }
             await RunSshCommandAsync("fio --name=test --ioengine=libaio --rw=randwrite --bs=4k --size=" + size + " --numjobs=1 --time_based --runtime=10 --group_reporting");
         }
 
