@@ -40,6 +40,7 @@ public sealed class ServerNode : INotifyPropertyChanged
     }
 
     public string Password { get; set; } = string.Empty;
+    public string MacAddress { get; set; } = string.Empty;
     public bool RememberPassword { get; set; }
 
     public bool IsOnline

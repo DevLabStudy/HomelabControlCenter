@@ -8,6 +8,7 @@ namespace HomelabControlCenter
         public string ServerIp => TxtServerIp.Text.Trim();
         public string ServerUser => TxtServerUser.Text.Trim();
         public string ServerPassword => TxtServerPassword.Password;
+        public string ServerMac => TxtServerMac.Text.Trim();
         public bool RememberPassword => ChkRememberPassword.IsChecked == true;
 
         public AddServerWindow()

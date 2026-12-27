@@ -170,7 +170,7 @@
             </Border>
 
             <!-- Główny Obszar Roboczy -->
-            <Grid Grid.Column="1" Margin="30,20,30,25">
+            <Grid Grid.Column="1" Margin="28,20,28,24" ClipToBounds="True">
 
                 <!-- WIDOK 1: INFRASTRUKTURA -->
                 <Grid x:Name="ViewDashboard" Visibility="Visible">
@@ -293,7 +293,7 @@
                 </Grid>
 
                 <!-- WIDOK 2: TERMINAL SSH -->
-                <Grid x:Name="ViewServerDetails" Visibility="Collapsed">
+                <Grid x:Name="ViewServerDetails" Visibility="Collapsed" ClipToBounds="True" Margin="0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -309,17 +309,17 @@
                     </DockPanel>
 
                     <Border Grid.Row="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,15">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Narzędzia diagnostyczne węzła: " Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12" Margin="5,0,12,0"/>
-                            <ui:Button Content="Ping Test" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolPing_Click"/>
-                            <ui:Button Content="Traceroute" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolTraceroute_Click"/>
-                            <ui:Button Content="iPerf3 Test" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolIperf_Click"/>
-                            <ui:Button Content="Disk I/O" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolDiskIo_Click"/>
-                            <ui:Button Content="HTOP" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolHtop_Click"/>
-                        </StackPanel>
+                        <WrapPanel Orientation="Horizontal">
+                            <TextBlock Text="Narzędzia diagnostyczne węzła:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12" Margin="5,4,12,4"/>
+                            <ui:Button Content="Ping Test" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolPing_Click"/>
+                            <ui:Button Content="Traceroute" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolTraceroute_Click"/>
+                            <ui:Button Content="iPerf3 Test" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolIperf_Click"/>
+                            <ui:Button Content="Disk I/O" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolDiskIo_Click"/>
+                            <ui:Button Content="HTOP" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolHtop_Click"/>
+                        </WrapPanel>
                     </Border>
 
-                    <Border Grid.Row="2" Background="{DynamicResource BgConsole}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="15">
+                    <Border Grid.Row="2" Background="{DynamicResource BgConsole}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="15" ClipToBounds="True">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
@@ -335,7 +335,7 @@
                                 <ui:Button Content="Połącz SSH" HorizontalAlignment="Right" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnConnectSsh_Click" Padding="14,5"/>
                             </DockPanel>
 
-                            <TextBox x:Name="TxtTerminalOutput" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Background="Transparent" Foreground="{DynamicResource AccentPrimary}" FontFamily="Consolas" FontSize="13" BorderThickness="0" Text="[Kliknij 'Połącz SSH' lub wybierz narzędzie powyżej]&#10;" VerticalScrollBarVisibility="Auto"/>
+                            <TextBox x:Name="TxtTerminalOutput" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" HorizontalScrollBarVisibility="Disabled" Background="Transparent" Foreground="{DynamicResource AccentPrimary}" FontFamily="Consolas" FontSize="13" BorderThickness="0" Text="[Kliknij 'Połącz SSH' lub wybierz narzędzie powyżej]&#10;" VerticalScrollBarVisibility="Auto"/>
 
                             <Grid Grid.Row="2" Margin="0,12,0,0">
                                 <Grid.ColumnDefinitions>
@@ -458,62 +458,76 @@
                             </DockPanel>
                         </Border>
                         <Border Grid.Row="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Padding="18">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                <ItemsControl x:Name="OrbitContainersControl">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="9" Padding="14" Margin="0,0,0,10" RenderTransformOrigin="0.5,0.5">
-                                                <Border.RenderTransform>
-                                                    <TranslateTransform Y="0"/>
-                                                </Border.RenderTransform>
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Style.Triggers>
-                                                            <EventTrigger RoutedEvent="MouseEnter">
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#38BDF8" Duration="0:0:0.16"/>
-                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="-2" Duration="0:0:0.16"/>
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </EventTrigger>
-                                                            <EventTrigger RoutedEvent="MouseLeave">
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#334155" Duration="0:0:0.16"/>
-                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.16"/>
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </EventTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="9" Height="9" Fill="#22C55E" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimary}" FontSize="15" FontWeight="Bold"/>
+                            <Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="OrbitContainersControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="9" Padding="14" Margin="0,0,0,10" RenderTransformOrigin="0.5,0.5">
+                                                    <Border.RenderTransform>
+                                                        <TranslateTransform Y="0"/>
+                                                    </Border.RenderTransform>
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Style.Triggers>
+                                                                <EventTrigger RoutedEvent="MouseEnter">
+                                                                    <BeginStoryboard>
+                                                                        <Storyboard>
+                                                                            <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#38BDF8" Duration="0:0:0.16"/>
+                                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="-2" Duration="0:0:0.16"/>
+                                                                        </Storyboard>
+                                                                    </BeginStoryboard>
+                                                                </EventTrigger>
+                                                                <EventTrigger RoutedEvent="MouseLeave">
+                                                                    <BeginStoryboard>
+                                                                        <Storyboard>
+                                                                            <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#334155" Duration="0:0:0.16"/>
+                                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.16"/>
+                                                                        </Storyboard>
+                                                                    </BeginStoryboard>
+                                                                </EventTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Ellipse Width="9" Height="9" Fill="#22C55E" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimary}" FontSize="15" FontWeight="Bold"/>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Image}" Foreground="{DynamicResource TextSecondary}" FontSize="11" Margin="17,3,0,0"/>
+                                                            <TextBlock Text="{Binding Status}" Foreground="{DynamicResource AccentPrimary}" FontSize="11" Margin="17,3,0,0"/>
+                                                            <TextBlock Text="{Binding PortsSummary}" Foreground="{DynamicResource TextSecondary}" FontSize="11" Margin="17,3,0,0"/>
                                                         </StackPanel>
-                                                        <TextBlock Text="{Binding Image}" Foreground="{DynamicResource TextSecondary}" FontSize="11" Margin="17,3,0,0"/>
-                                                        <TextBlock Text="{Binding Status}" Foreground="{DynamicResource AccentPrimary}" FontSize="11" Margin="17,3,0,0"/>
-                                                        <TextBlock Text="{Binding PortsSummary}" Foreground="{DynamicResource TextSecondary}" FontSize="11" Margin="17,3,0,0"/>
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <ui:Button Content="Otwórz usługę ↗" Appearance="Secondary" Click="OrbitOpenContainer_Click" Tag="{Binding WebUrl}" IsEnabled="{Binding HasWebUrl}" Padding="10,5" Margin="0,0,6,0"/>
-                                                        <ui:Button Content="Uruchom" Appearance="Secondary" Click="OrbitStart_Click" Tag="{Binding Id}" Padding="10,5" Margin="0,0,6,0"/>
-                                                        <ui:Button Content="Zatrzymaj" Appearance="Secondary" Click="OrbitStop_Click" Tag="{Binding Id}" Padding="10,5" Margin="0,0,6,0"/>
-                                                        <ui:Button Content="Restart" Appearance="Secondary" Click="OrbitRestart_Click" Tag="{Binding Id}" Padding="10,5"/>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <ui:Button Content="Otwórz usługę ↗" Appearance="Secondary" Click="OrbitOpenContainer_Click" Tag="{Binding WebUrl}" IsEnabled="{Binding HasWebUrl}" Padding="10,5" Margin="0,0,6,0"/>
+                                                            <ui:Button Content="Uruchom" Appearance="Secondary" Click="OrbitStart_Click" Tag="{Binding Id}" Padding="10,5" Margin="0,0,6,0"/>
+                                                            <ui:Button Content="Zatrzymaj" Appearance="Secondary" Click="OrbitStop_Click" Tag="{Binding Id}" Padding="10,5" Margin="0,0,6,0"/>
+                                                            <ui:Button Content="Restart" Appearance="Secondary" Click="OrbitRestart_Click" Tag="{Binding Id}" Padding="10,5"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <!-- Empty State dla braku połączenia lub braku kontenerów -->
+                                <Border x:Name="DockerEmptyState" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Padding="28">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="64" Height="64" CornerRadius="32" Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                            <ui:SymbolIcon Symbol="CloudOff24" FontSize="28" Foreground="{DynamicResource AccentPrimary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock x:Name="TxtDockerEmptyTitle" Text="Brak połączenia z Orbit API" Foreground="{DynamicResource TextPrimary}" FontSize="18" FontWeight="Bold" TextAlignment="Center" Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="TxtDockerEmptySubtitle" Text="Skonfiguruj adres Orbit API, email i hasło w Ustawieniach lub kliknij poniżej, aby połączyć się i zarządzać kontenerami Docker." Foreground="{DynamicResource TextSecondary}" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,20"/>
+                                        <ui:Button x:Name="BtnDockerEmptyAction" Content="Połącz / Skonfiguruj" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Center" Padding="18,9" Click="BtnDockerEmptyConfigure_Click"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                         </Border>
                     </Grid>
                 </Grid>
@@ -790,10 +804,13 @@
 
             <StackPanel x:Name="ToastHost"
                         Grid.Row="1"
+                        Grid.Column="1"
                         Panel.ZIndex="100"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Bottom"
-                        Margin="0,0,24,22"
+                        MaxWidth="420"
+                        ClipToBounds="True"
+                        Margin="16,0,24,22"
                         IsHitTestVisible="False"/>
         </Grid>
     </Grid>

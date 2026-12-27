@@ -35,6 +35,10 @@ public sealed class MobileApiService : IAsyncDisposable
     private readonly Func<IReadOnlyList<MobileHostStatus>> _hosts;
     private readonly Func<IReadOnlyList<MobileServiceStatus>> _services;
     private readonly Func<IReadOnlyList<MobileEvent>> _events;
+    private readonly Func<string, string, CancellationToken, Task<MobileExecResult>>? _execHost;
+    private readonly Func<string, CancellationToken, Task<MobileWolResult>>? _wakeHost;
+    private readonly Func<CancellationToken, Task<MobileDockerSnapshot>>? _getDocker;
+    private readonly Func<string, string, CancellationToken, Task>? _dockerAction;
     private readonly List<WebSocket> _webSockets = new();
     private readonly object _sync = new();
     private WebApplication? _application;
@@ -47,11 +51,19 @@ public sealed class MobileApiService : IAsyncDisposable
     public MobileApiService(
         Func<IReadOnlyList<MobileHostStatus>> hosts,
         Func<IReadOnlyList<MobileServiceStatus>> services,
-        Func<IReadOnlyList<MobileEvent>> events)
+        Func<IReadOnlyList<MobileEvent>> events,
+        Func<string, string, CancellationToken, Task<MobileExecResult>>? execHost = null,
+        Func<string, CancellationToken, Task<MobileWolResult>>? wakeHost = null,
+        Func<CancellationToken, Task<MobileDockerSnapshot>>? getDocker = null,
+        Func<string, string, CancellationToken, Task>? dockerAction = null)
     {
         _hosts = hosts;
         _services = services;
         _events = events;
+        _execHost = execHost;
+        _wakeHost = wakeHost;
+        _getDocker = getDocker;
+        _dockerAction = dockerAction;
     }
 
     public bool IsRunning => _application != null;
@@ -137,6 +149,98 @@ public sealed class MobileApiService : IAsyncDisposable
             AuthorizeResponse(request, () => Results.Json(new { services = _services() })));
         application.MapGet("/api/v1/events", (HttpRequest request) =>
             AuthorizeResponse(request, () => Results.Json(new { events = _events() })));
+
+        application.MapPost("/api/v1/hosts/{id}/exec", async (
+            HttpRequest request,
+            string id,
+            ExecCommandRequest body,
+            CancellationToken ct) =>
+        {
+            return await AuthorizeAsync(request, async _ =>
+            {
+                if (_execHost == null)
+                    return Results.Json(new { error = "Zdalny terminal SSH nie jest skonfigurowany." }, statusCode: 501);
+                string command = body?.Command?.Trim() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(command) || command.Length > 500 || command.Any(c => char.IsControl(c) && c != '\t'))
+                    return Results.Json(new { error = "Nieprawidłowe polecenie (maks. 500 znaków)." }, statusCode: 400);
+                try
+                {
+                    var result = await _execHost(Uri.UnescapeDataString(id), command, ct);
+                    return Results.Json(result);
+                }
+                catch (KeyNotFoundException ex)
+                {
+                    return Results.Json(new { error = ex.Message }, statusCode: 404);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Json(new { error = ex.Message }, statusCode: 400);
+                }
+            });
+        });
+
+        application.MapPost("/api/v1/hosts/{id}/wol", async (
+            HttpRequest request,
+            string id,
+            CancellationToken ct) =>
+        {
+            return await AuthorizeAsync(request, async _ =>
+            {
+                if (_wakeHost == null)
+                    return Results.Json(new { error = "Wake-on-LAN nie jest skonfigurowany." }, statusCode: 501);
+                try
+                {
+                    var result = await _wakeHost(Uri.UnescapeDataString(id), ct);
+                    return Results.Json(result);
+                }
+                catch (KeyNotFoundException ex)
+                {
+                    return Results.Json(new { error = ex.Message }, statusCode: 404);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Json(new { error = ex.Message }, statusCode: 400);
+                }
+            });
+        });
+
+        application.MapGet("/api/v1/docker/containers", async (
+            HttpRequest request,
+            CancellationToken ct) =>
+        {
+            return await AuthorizeAsync(request, async _ =>
+            {
+                if (_getDocker == null)
+                    return Results.Json(new { connected = false, containers = _services() });
+                var snapshot = await _getDocker(ct);
+                return Results.Json(snapshot);
+            });
+        });
+
+        application.MapPost("/api/v1/docker/containers/{id}/{action}", async (
+            HttpRequest request,
+            string id,
+            string action,
+            CancellationToken ct) =>
+        {
+            return await AuthorizeAsync(request, async _ =>
+            {
+                if (_dockerAction == null)
+                    return Results.Json(new { error = "Sterowanie Docker/Orbit nie jest skonfigurowane." }, statusCode: 501);
+                string normalized = action.Trim().ToLowerInvariant();
+                if (normalized is not ("start" or "stop" or "restart"))
+                    return Results.Json(new { error = "Dozwolone akcje: start, stop, restart." }, statusCode: 400);
+                try
+                {
+                    await _dockerAction(Uri.UnescapeDataString(id), normalized, ct);
+                    return Results.Json(new { ok = true, id, action = normalized });
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Json(new { error = ex.Message }, statusCode: 400);
+                }
+            });
+        });
         application.MapGet("/api/v1/devices", (HttpRequest request) =>
             AuthorizeResponse(request, () =>
             {
@@ -621,13 +725,33 @@ public sealed class MobilePairingPayload
     });
 }
 
+public sealed class ExecCommandRequest
+{
+    public string Command { get; set; } = string.Empty;
+}
+
+public sealed record MobileExecResult(
+    string Stdout,
+    string Stderr,
+    int ExitCode);
+
+public sealed record MobileWolResult(
+    bool Sent,
+    string MacAddress);
+
+public sealed record MobileDockerSnapshot(
+    bool Connected,
+    IReadOnlyList<MobileServiceStatus> Containers);
+
 public sealed record MobileHostStatus(
     string Name,
     string Address,
     string Type,
     bool Online,
     long? LatencyMs,
-    string Status);
+    string Status,
+    string Id = "",
+    string? MacAddress = null);
 
 public sealed record MobileServiceStatus(
     string Id,

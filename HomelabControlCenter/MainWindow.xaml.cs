@@ -81,7 +81,11 @@ namespace HomelabControlCenter
             _mobileApi = new MobileApiService(
                 GetMobileHosts,
                 GetMobileServices,
-                GetMobileEvents);
+                GetMobileEvents,
+                ExecMobileHostCommandAsync,
+                WakeMobileHostAsync,
+                GetMobileDockerSnapshotAsync,
+                ExecuteMobileDockerActionAsync);
             _mobileApi.DevicesChanged += OnPairedDevicesChanged;
             _refreshTimer.Interval = TimeSpan.FromSeconds(1);
             _refreshTimer.Tick += RefreshTimer_Tick;
@@ -155,11 +159,20 @@ namespace HomelabControlCenter
             if (ToastHost == null)
                 return;
 
+            double workWidth = SystemParameters.WorkArea.Width;
+            double workHeight = SystemParameters.WorkArea.Height;
+            double windowWidth = ActualWidth > 0 ? Math.Max(260, ActualWidth - 300) : workWidth;
+            double maxToastWidth = Math.Max(220, Math.Min(380, Math.Min(windowWidth - 40, workWidth - 48)));
+            double maxToastHeight = Math.Max(140, workHeight * 0.35);
+
             var accent = new SolidColorBrush(
                 (Color)ColorConverter.ConvertFromString(isError ? "#FF5A67" : "#FF5500"));
             var toast = new Border
             {
-                Width = 360,
+                MinWidth = 240,
+                MaxWidth = maxToastWidth,
+                MaxHeight = maxToastHeight,
+                HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 8, 0, 0),
                 Padding = new Thickness(16),
                 CornerRadius = new CornerRadius(10),
@@ -176,7 +189,8 @@ namespace HomelabControlCenter
                             Text = title,
                             Foreground = Brushes.White,
                             FontSize = 14,
-                            FontWeight = FontWeights.Bold
+                            FontWeight = FontWeights.Bold,
+                            TextWrapping = TextWrapping.Wrap
                         },
                         new WpfTextBlock
                         {
@@ -185,6 +199,7 @@ namespace HomelabControlCenter
                                 (Color)ColorConverter.ConvertFromString("#A7B1C2")),
                             FontSize = 12,
                             TextWrapping = TextWrapping.Wrap,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
                             Margin = new Thickness(0, 4, 0, 0)
                         }
                     }
@@ -346,7 +361,9 @@ namespace HomelabControlCenter
                 server.Type,
                 server.IsOnline,
                 server.LatencyMs,
-                server.StatusText)).ToList();
+                server.StatusText,
+                server.IpAddress,
+                string.IsNullOrWhiteSpace(server.MacAddress) ? null : server.MacAddress)).ToList();
 
         private IReadOnlyList<MobileServiceStatus> GetMobileServices() =>
             OrbitContainers.Select(container => new MobileServiceStatus(
@@ -355,6 +372,144 @@ namespace HomelabControlCenter
                 container.Image,
                 container.Status,
                 container.WebUrl)).ToList();
+
+        private ServerNode FindServerByIdOrAddress(string id)
+        {
+            ServerNode? match = null;
+            Dispatcher.Invoke(() =>
+            {
+                match = Servers.FirstOrDefault(s =>
+                    string.Equals(s.IpAddress, id, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(s.Name, id, StringComparison.OrdinalIgnoreCase));
+            });
+            return match ?? throw new KeyNotFoundException($"Nie znaleziono hosta '{id}'.");
+        }
+
+        private async Task<MobileExecResult> ExecMobileHostCommandAsync(
+            string hostId,
+            string command,
+            CancellationToken cancellationToken)
+        {
+            var server = FindServerByIdOrAddress(hostId);
+            if (string.IsNullOrEmpty(server.Password))
+                throw new InvalidOperationException($"Host {server.Name} nie ma zapisanego hasła SSH w aplikacji PC (zaznacz 'Zapamiętaj hasło').");
+
+            int timeoutSeconds = Math.Clamp(_configuration.Ssh.TimeoutSeconds, 1, 300);
+            return await Task.Run(() =>
+            {
+                using var client = new SshClient(server.IpAddress, server.Username, server.Password);
+                new KnownHostsStore().Attach(client, server.IpAddress, 22, (verdict, _, _) =>
+                {
+                    if (verdict == HostKeyVerdict.Mismatch)
+                        LogEvent("ERROR", $"Mobile SSH ({server.Name}): klucz hosta uległ zmianie!");
+                });
+                client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
+                client.Connect();
+                try
+                {
+                    using var cmd = client.CreateCommand(command);
+                    cmd.CommandTimeout = TimeSpan.FromSeconds(timeoutSeconds);
+                    string stdout = cmd.Execute();
+                    string stderr = cmd.Error ?? string.Empty;
+                    int exitCode = cmd.ExitStatus ?? 0;
+                    LogEvent("INFO", $"Mobile SSH ({server.Name}): {command} [exit {exitCode}]");
+                    return new MobileExecResult(stdout, stderr, exitCode);
+                }
+                finally
+                {
+                    if (client.IsConnected)
+                        client.Disconnect();
+                }
+            }, cancellationToken);
+        }
+
+        private async Task<MobileWolResult> WakeMobileHostAsync(
+            string hostId,
+            CancellationToken cancellationToken)
+        {
+            var server = FindServerByIdOrAddress(hostId);
+            string normalizedMac = new string(server.MacAddress
+                .Where(c => Uri.IsHexDigit(c))
+                .ToArray())
+                .ToUpperInvariant();
+            if (normalizedMac.Length != 12)
+                throw new InvalidOperationException($"Host {server.Name} nie ma poprawnego adresu MAC dla Wake-on-LAN.");
+
+            byte[] macBytes = Convert.FromHexString(normalizedMac);
+            byte[] magicPacket = new byte[6 + 16 * 6];
+            Array.Fill(magicPacket, (byte)0xFF, 0, 6);
+            for (int i = 0; i < 16; i++)
+                Buffer.BlockCopy(macBytes, 0, magicPacket, 6 + i * 6, 6);
+
+            using var udp = new UdpClient { EnableBroadcast = true };
+            await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(IPAddress.Broadcast, 9));
+            await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(IPAddress.Broadcast, 7));
+
+            string formattedMac = string.Join(":", Enumerable.Range(0, 6).Select(i => normalizedMac.Substring(i * 2, 2)));
+            LogEvent("INFO", $"Wysłano Wake-on-LAN do {server.Name} ({formattedMac}).");
+            return new MobileWolResult(true, formattedMac);
+        }
+
+        private async Task<MobileDockerSnapshot> GetMobileDockerSnapshotAsync(CancellationToken cancellationToken)
+        {
+            bool connected = false;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                connected = TxtOrbitStatus.Text.StartsWith("Połączono", StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (connected)
+            {
+                try
+                {
+                    var containers = await _orbitApi.GetContainersAsync(cancellationToken);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        OrbitContainers.Clear();
+                        foreach (var c in containers)
+                            OrbitContainers.Add(c);
+                        UpdateDockerEmptyState();
+                    });
+                }
+                catch
+                {
+                    // W razie chwilowego błędu odświeżenia zwróć ostatni stan.
+                }
+            }
+
+            IReadOnlyList<MobileServiceStatus> snapshot = Array.Empty<MobileServiceStatus>();
+            await Dispatcher.InvokeAsync(() =>
+            {
+                snapshot = GetMobileServices();
+            });
+            return new MobileDockerSnapshot(connected, snapshot);
+        }
+
+        private async Task ExecuteMobileDockerActionAsync(
+            string containerId,
+            string action,
+            CancellationToken cancellationToken)
+        {
+            bool connected = false;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                connected = TxtOrbitStatus.Text.StartsWith("Połączono", StringComparison.OrdinalIgnoreCase);
+            });
+            if (!connected)
+                throw new InvalidOperationException("Brak połączenia z Orbit API na PC.");
+
+            await _orbitApi.ExecuteContainerActionAsync(containerId, action, cancellationToken);
+            var containers = await _orbitApi.GetContainersAsync(cancellationToken);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                OrbitContainers.Clear();
+                foreach (var c in containers)
+                    OrbitContainers.Add(c);
+                TxtOrbitStatus.Text = $"Połączono • {OrbitContainers.Count} kont.";
+                UpdateDockerEmptyState();
+            });
+            LogEvent("INFO", $"Mobile Orbit: {action} kontenera {containerId}.");
+        }
 
         private IReadOnlyList<MobileEvent> GetMobileEvents() =>
             _eventLog.Entries.Take(100).Reverse().Select(entry =>
@@ -761,7 +916,8 @@ namespace HomelabControlCenter
                         Name = server.Name,
                         IpAddress = server.IpAddress,
                         Username = server.Username,
-                        Type = server.Type
+                        Type = server.Type,
+                        MacAddress = server.MacAddress
                     });
                 }
 
@@ -781,6 +937,7 @@ namespace HomelabControlCenter
                 ChkUpdatesOnStartup.IsChecked = _configuration.Updates.CheckOnStartup;
                 ChkIncludePrereleases.IsChecked = _configuration.Updates.IncludePrereleases;
                 ConfigureOrbitClient();
+                UpdateDockerEmptyState();
             }
             catch (Exception ex)
             {
@@ -813,7 +970,8 @@ namespace HomelabControlCenter
                     Name = server.Name,
                     IpAddress = server.IpAddress,
                     Username = server.Username,
-                    Type = server.Type
+                    Type = server.Type,
+                    MacAddress = server.MacAddress
                 }).ToList(),
                 Orbit = new OrbitConfiguration
                 {
@@ -916,6 +1074,7 @@ namespace HomelabControlCenter
             catch (Exception ex)
             {
                 TxtOrbitStatus.Text = "Błąd połączenia";
+                UpdateDockerEmptyState();
                 LogEvent("ERROR", $"Błąd Orbit API: {ex.Message}");
                 ShowToast("Błąd połączenia z Orbit", ex.Message, true);
             }
@@ -931,6 +1090,42 @@ namespace HomelabControlCenter
             OrbitContainers.Clear();
             foreach (var container in containers)
                 OrbitContainers.Add(container);
+            UpdateDockerEmptyState();
+        }
+
+        private void UpdateDockerEmptyState()
+        {
+            if (DockerEmptyState == null)
+                return;
+
+            bool hasItems = OrbitContainers.Count > 0;
+            DockerEmptyState.Visibility = hasItems ? Visibility.Collapsed : Visibility.Visible;
+            if (!hasItems)
+            {
+                bool isConnected = TxtOrbitStatus.Text.StartsWith("Połączono", StringComparison.OrdinalIgnoreCase);
+                TxtDockerEmptyTitle.Text = isConnected
+                    ? "Brak kontenerów do wyświetlenia"
+                    : "Brak połączenia z Orbit API";
+                TxtDockerEmptySubtitle.Text = isConnected
+                    ? "Orbit API nie zwróciło żadnych kontenerów na tym hoście."
+                    : "Skonfiguruj adres Orbit API, email i hasło w Ustawieniach lub kliknij poniżej, aby połączyć się i zarządzać kontenerami Docker.";
+                BtnDockerEmptyAction.Content = isConnected ? "Odśwież" : "Połącz / Skonfiguruj";
+            }
+        }
+
+        private void BtnDockerEmptyConfigure_Click(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrWhiteSpace(TxtOrbitApiUrl.Text) &&
+                !string.IsNullOrWhiteSpace(TxtOrbitEmail.Text) &&
+                !string.IsNullOrWhiteSpace(TxtOrbitPassword.Password))
+            {
+                BtnOrbitConnect_Click(sender, e);
+                return;
+            }
+
+            ShowView(ViewSettings);
+            SetActiveButton(BtnNavSettings);
+            ShowToast("Konfiguracja Orbit API", "Uzupełnij adres API, email i hasło, a następnie kliknij Połącz.");
         }
 
         private async void OrbitStart_Click(object sender, RoutedEventArgs e) =>
@@ -1152,6 +1347,7 @@ namespace HomelabControlCenter
                     IpAddress = dialog.ServerIp,
                     Username = dialog.ServerUser,
                     Password = dialog.RememberPassword ? dialog.ServerPassword : string.Empty,
+                    MacAddress = dialog.ServerMac,
                     RememberPassword = dialog.RememberPassword,
                     Type = "Server",
                     StatusText = "Oczekuje"
