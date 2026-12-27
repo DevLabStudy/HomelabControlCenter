@@ -38,13 +38,34 @@ public sealed class WindowsIntegrationService : IDisposable
         }
     }
 
+    private static Icon? LoadTrayIcon()
+    {
+        try
+        {
+            var resourceInfo = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/devlab_icon.ico"));
+            if (resourceInfo?.Stream != null)
+            {
+                using var stream = resourceInfo.Stream;
+                var smallSize = WinForms.SystemInformation.SmallIconSize;
+                return new Icon(stream, smallSize);
+            }
+        }
+        catch
+        {
+            // Fallback do ikony osadzonej w pliku wykonywalnym.
+        }
+
+        string? exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+        return string.IsNullOrEmpty(exePath) ? null : Icon.ExtractAssociatedIcon(exePath);
+    }
+
     public void InitializeTray(Action showWindow, Action exitApplication)
     {
         _trayIcon?.Dispose();
         _trayIcon = new WinForms.NotifyIcon
         {
-            Icon = Icon.ExtractAssociatedIcon(
-                Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule!.FileName),
+            Icon = LoadTrayIcon(),
             Text = "Homelab Control Center",
             Visible = true,
             ContextMenuStrip = new WinForms.ContextMenuStrip()

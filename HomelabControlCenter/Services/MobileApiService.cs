@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -58,6 +60,10 @@ public sealed class MobileApiService : IAsyncDisposable
         ? string.Empty
         : Convert.ToHexString(SHA256.HashData(_certificate.Export(X509ContentType.Cert)));
     public DateTimeOffset PairingExpiresAt => _pairingExpiresAt;
+    public string? ActivePairingToken =>
+        _pairingToken != null && DateTimeOffset.UtcNow <= _pairingExpiresAt
+            ? _pairingToken
+            : null;
     public DateTimeOffset? CertificateExpiresAt => _certificate?.NotAfter;
     public IReadOnlyList<PairedMobileDevice> Devices
     {
@@ -441,12 +447,10 @@ public sealed class MobileApiService : IAsyncDisposable
 
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName("homelab-control-center.local");
-        foreach (var address in Dns.GetHostAddresses(Dns.GetHostName())
-            .Where(address => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork))
-        {
+        var localIps = GetLocalIpv4Addresses();
+        foreach (var address in localIps)
             san.AddIpAddress(address);
-        }
-        if (!Dns.GetHostAddresses(Dns.GetHostName()).Contains(hostAddress))
+        if (!localIps.Contains(hostAddress))
             san.AddIpAddress(hostAddress);
         request.CertificateExtensions.Add(san.Build());
 
@@ -458,8 +462,33 @@ public sealed class MobileApiService : IAsyncDisposable
         return new X509Certificate2(created);
     }
 
+    private static HashSet<IPAddress> GetLocalIpv4Addresses()
+    {
+        var addresses = new HashSet<IPAddress>();
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up ||
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                continue;
+            foreach (var unicast in adapter.GetIPProperties().UnicastAddresses)
+            {
+                if (unicast.Address.AddressFamily == AddressFamily.InterNetwork &&
+                    !IPAddress.IsLoopback(unicast.Address))
+                {
+                    addresses.Add(unicast.Address);
+                }
+            }
+        }
+        foreach (var address in Dns.GetHostAddresses(Dns.GetHostName())
+            .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a)))
+        {
+            addresses.Add(address);
+        }
+        return addresses;
+    }
+
     private static bool IsLocalAddress(IPAddress address) =>
-        Dns.GetHostAddresses(Dns.GetHostName()).Contains(address);
+        GetLocalIpv4Addresses().Contains(address);
 
     private static bool CertificateContainsIpAddress(X509Certificate2 certificate, IPAddress address)
     {
@@ -468,6 +497,9 @@ public sealed class MobileApiService : IAsyncDisposable
             .FirstOrDefault(item => item.Oid?.Value == "2.5.29.17");
         if (extension == null)
             return false;
+
+        if (extension is X509SubjectAlternativeNameExtension sanExtension)
+            return sanExtension.EnumerateIPAddresses().Contains(address);
 
         string target = Regex.Escape(address.ToString());
         string formatted = extension.Format(true);
@@ -493,11 +525,13 @@ public sealed class MobileApiService : IAsyncDisposable
         return string.Join("\n", new[]
         {
             $"Status: AKTYWNY (HTTPS / TLS)",
-            $"Adres API: https://{HostAddress}:{Port}/api/v1",
+            $"Nasłuch Kestrel: 0.0.0.0:{Port} (wszystkie interfejsy LAN)",
+            $"Adres dla telefonu: https://{HostAddress}:{Port}/api/v1",
             $"Ważność certyfikatu do: {expiry}",
             $"SHA-256 certyfikatu: {CertificateFingerprint}",
             $"Sparowane urządzenia: {deviceCount}",
-            $"Zapora Windows: wymagany ruch przychodzący TCP {Port} (profil Private)"
+            $"Zapora Windows (PowerShell Admin):",
+            $"New-NetFirewallRule -DisplayName \"Homelab Control Center Mobile\" -Direction Inbound -Protocol TCP -LocalPort {Port} -Action Allow -Profile Private"
         });
     }
 

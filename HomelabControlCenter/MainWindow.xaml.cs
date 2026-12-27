@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -368,15 +368,16 @@ namespace HomelabControlCenter
                 throw new InvalidOperationException("Nie znaleziono aktywnego adresu IPv4 w LAN.");
 
             await _mobileApi.StartAsync(port, localAddress);
-            TxtMobileServerStatus.Text = $"Uruchomiony • https://{localAddress}:{port}";
+            TxtMobileServerStatus.Text = $"AKTYWNY • Nasłuch 0.0.0.0:{port} (HTTPS / TLS)";
             TxtMobileServerStatus.Foreground = (Brush)FindResource("StatusOnline");
+            TxtMobileEndpointBadge.Text = $"{localAddress}:{port}";
             SidebarApiDot.Fill = (Brush)FindResource("StatusOnline");
-            SidebarApiStatus.Text = $"API :{port}";
+            SidebarApiStatus.Text = $"{localAddress}:{port}";
             TxtMobileDiagnostics.Text = _mobileApi.GetDiagnostics();
             ChkMobileApiEnabled.IsChecked = true;
             OnPairedDevicesChanged();
             GeneratePairingQr();
-            LogEvent("INFO", $"Uruchomiono lokalny serwer mobilny na porcie {port}.");
+            LogEvent("INFO", $"Uruchomiono lokalny serwer mobilny na {localAddress}:{port}.");
         }
 
         private void GeneratePairingQr()
@@ -394,6 +395,7 @@ namespace HomelabControlCenter
             image.EndInit();
             QrImage.Source = image;
             TxtQrPayloadDisplay.Text = $"https://{payload.Host}:{payload.Port} • token ważny 5 min";
+            TxtQrTokenDisplay.Text = $"Token: {payload.Token}";
             TxtQrFingerprint.Text = payload.Fingerprint;
         }
 
@@ -412,7 +414,7 @@ namespace HomelabControlCenter
             try
             {
                 await StartMobileApiAsync();
-                ShowToast("Serwer mobilny uruchomiony", TxtMobileServerStatus.Text);
+                ShowToast("Serwer mobilny uruchomiony", TxtMobileEndpointBadge.Text);
             }
             catch (Exception ex)
             {
@@ -427,11 +429,29 @@ namespace HomelabControlCenter
             ChkMobileApiEnabled.IsChecked = false;
             TxtMobileServerStatus.Text = "Zatrzymany";
             TxtMobileServerStatus.Foreground = (Brush)FindResource("TextSecondary");
+            TxtMobileEndpointBadge.Text = "Adres IP:port pojawi się po uruchomieniu";
             SidebarApiDot.Fill = (Brush)FindResource("TextMuted");
             SidebarApiStatus.Text = "API wył.";
             TxtMobileDiagnostics.Text = _mobileApi.GetDiagnostics();
+            TxtQrTokenDisplay.Text = string.Empty;
             QrImage.Source = null;
             ShowToast("Serwer mobilny zatrzymany", "Połączenia zostały zamknięte.");
+        }
+
+        private void BtnCopyMobileEndpoint_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string endpoint = _mobileApi.IsRunning
+                    ? $"{_mobileApi.HostAddress}:{_mobileApi.Port}"
+                    : TxtMobileEndpointBadge.Text;
+                Clipboard.SetText(endpoint);
+                ShowToast("Skopiowano adres", endpoint);
+            }
+            catch (Exception ex)
+            {
+                ShowToast("Błąd kopiowania", ex.Message, true);
+            }
         }
 
         private void BtnRefreshMobileDiagnostics_Click(object sender, RoutedEventArgs e)
@@ -1534,32 +1554,67 @@ namespace HomelabControlCenter
             }
         }
 
-        private static bool TryDetectLocalNetwork(out string network, out int prefixLength, out string localAddress)
+        private static bool IsVirtualOrTunnelAdapter(NetworkInterface adapter)
         {
+            if (adapter.NetworkInterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Loopback)
+                return true;
+
+            string combined = $"{adapter.Name} {adapter.Description}";
+            string[] virtualMarkers =
+            {
+                "vEthernet", "Hyper-V", "WSL", "Docker", "VMware", "VirtualBox",
+                "TAP-Windows", "Tailscale", "ZeroTier", "WireGuard", "Hamachi", "Loopback"
+            };
+            return virtualMarkers.Any(marker => combined.Contains(marker, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static List<(string Network, int PrefixLength, string Address, int Priority)> GetCandidateLanNetworks()
+        {
+            var candidates = new List<(string Network, int PrefixLength, string Address, int Priority)>();
             foreach (NetworkInterface adapter in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                if (adapter.OperationalStatus != OperationalStatus.Up ||
+                    adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                     continue;
 
                 IPInterfaceProperties properties = adapter.GetIPProperties();
-                if (!properties.GatewayAddresses.Any(gateway =>
-                    gateway.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(gateway.Address)))
-                    continue;
+                bool hasGateway = properties.GatewayAddresses.Any(gateway =>
+                    gateway.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(gateway.Address));
+
+                bool isVirtual = IsVirtualOrTunnelAdapter(adapter);
+                int priority = (isVirtual ? 10 : 0)
+                    + (hasGateway ? 0 : 5)
+                    + (adapter.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 ? 0 : 2);
 
                 foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
                 {
                     if (address.Address.AddressFamily != AddressFamily.InterNetwork || address.IPv4Mask == null || IPAddress.IsLoopback(address.Address))
                         continue;
 
-                    prefixLength = CountMaskBits(address.IPv4Mask);
+                    int prefixLength = CountMaskBits(address.IPv4Mask);
                     if (prefixLength < 1 || prefixLength > 30) continue;
 
                     uint ip = IpToUInt32(address.Address);
                     uint mask = IpToUInt32(address.IPv4Mask);
-                    network = UInt32ToIp(ip & mask);
-                    localAddress = address.Address.ToString();
-                    return true;
+                    string network = UInt32ToIp(ip & mask);
+                    candidates.Add((network, prefixLength, address.Address.ToString(), priority));
                 }
+            }
+
+            return candidates
+                .OrderBy(c => c.Priority)
+                .ToList();
+        }
+
+        private static bool TryDetectLocalNetwork(out string network, out int prefixLength, out string localAddress)
+        {
+            var best = GetCandidateLanNetworks().FirstOrDefault();
+            if (!string.IsNullOrEmpty(best.Address))
+            {
+                network = best.Network;
+                prefixLength = best.PrefixLength;
+                localAddress = best.Address;
+                return true;
             }
 
             network = string.Empty;
