@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -109,7 +110,11 @@ public sealed class MobileApiService : IAsyncDisposable
         {
             options.ConfigureEndpointDefaults(endpoint =>
                 endpoint.Protocols = HttpProtocols.Http1);
-            options.ListenAnyIP(port, listen => listen.UseHttps(_certificate));
+            options.ListenAnyIP(port, listen => listen.UseHttps(https =>
+            {
+                https.ServerCertificate = _certificate;
+                https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+            }));
         });
 
         var application = builder.Build();
@@ -425,6 +430,7 @@ public sealed class MobileApiService : IAsyncDisposable
                 certificate.FriendlyName == CertificateFriendlyName &&
                 certificate.HasPrivateKey &&
                 certificate.NotAfter > DateTime.Now.AddMonths(1) &&
+                CertificateHasRequiredKeyUsage(certificate) &&
                 CertificateContainsIpAddress(certificate, hostAddress));
         if (existing != null)
             return new X509Certificate2(existing);
@@ -438,7 +444,9 @@ public sealed class MobileApiService : IAsyncDisposable
         request.CertificateExtensions.Add(
             new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(
-            new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            new X509KeyUsageExtension(
+                X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment,
+                true));
         request.CertificateExtensions.Add(
             new X509EnhancedKeyUsageExtension(
                 new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
@@ -457,9 +465,24 @@ public sealed class MobileApiService : IAsyncDisposable
         using var created = request.CreateSelfSigned(
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddYears(2));
-        created.FriendlyName = CertificateFriendlyName;
-        store.Add(created);
-        return new X509Certificate2(created);
+        // Re-import from PKCS#12 with UserKeySet | PersistKeySet so Windows Schannel has a non-ephemeral private key.
+        byte[] pfxBytes = created.Export(X509ContentType.Pkcs12);
+        var persisted = X509CertificateLoader.LoadPkcs12(
+            pfxBytes,
+            ReadOnlySpan<char>.Empty,
+            X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
+        persisted.FriendlyName = CertificateFriendlyName;
+        store.Add(persisted);
+        return persisted;
+    }
+
+    private static bool CertificateHasRequiredKeyUsage(X509Certificate2 certificate)
+    {
+        var keyUsage = certificate.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
+        if (keyUsage == null)
+            return false;
+        return keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature) &&
+               keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.KeyEncipherment);
     }
 
     private static HashSet<IPAddress> GetLocalIpv4Addresses()
