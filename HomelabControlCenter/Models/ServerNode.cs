@@ -38,14 +38,38 @@ public sealed class ServerNode : INotifyPropertyChanged
     public string Type
     {
         get => _type;
-        set => SetField(ref _type, value);
+        set
+        {
+            if (SetField(ref _type, value))
+                OnPropertyChanged(nameof(OsBadge));
+        }
     }
 
     public string Password { get; set; } = string.Empty;
     public string MacAddress
     {
         get => _macAddress;
-        set => SetField(ref _macAddress, value);
+        set
+        {
+            if (SetField(ref _macAddress, value))
+                OnPropertyChanged(nameof(HasMacAddress));
+        }
+    }
+
+    public bool HasMacAddress => !string.IsNullOrWhiteSpace(MacAddress);
+
+    public string OsBadge
+    {
+        get
+        {
+            string combined = $"{Type} {Name}".ToLowerInvariant();
+            if (combined.Contains("proxmox") || combined.Contains("pve")) return "PROXMOX";
+            if (combined.Contains("debian")) return "DEBIAN";
+            if (combined.Contains("ubuntu")) return "UBUNTU";
+            if (combined.Contains("windows") || combined.Contains("win")) return "WINDOWS";
+            if (combined.Contains("linux") || combined.Contains("nas") || combined.Contains("server")) return "LINUX";
+            return "HOST";
+        }
     }
 
     public bool RememberPassword

@@ -10,18 +10,18 @@
         Loaded="MainWindow_Loaded">
 
     <ui:FluentWindow.Resources>
-        <SolidColorBrush x:Key="BgWindow" Color="#0F172A"/>
-        <SolidColorBrush x:Key="BgSidebar" Color="#1E293B"/>
-        <SolidColorBrush x:Key="BgCard" Color="#1E293B"/>
-        <SolidColorBrush x:Key="BgInput" Color="#0F172A"/>
-        <SolidColorBrush x:Key="BgConsole" Color="#0B1120"/>
-        <SolidColorBrush x:Key="BorderSubtle" Color="#334155"/>
+        <SolidColorBrush x:Key="BgWindow" Color="#0A0B0E"/>
+        <SolidColorBrush x:Key="BgSidebar" Color="#111318"/>
+        <SolidColorBrush x:Key="BgCard" Color="#111318"/>
+        <SolidColorBrush x:Key="BgInput" Color="#0A0B0E"/>
+        <SolidColorBrush x:Key="BgConsole" Color="#07080A"/>
+        <SolidColorBrush x:Key="BorderSubtle" Color="#283040"/>
         <SolidColorBrush x:Key="TextPrimary" Color="#F1F5F9"/>
         <SolidColorBrush x:Key="TextSecondary" Color="#94A3B8"/>
         <SolidColorBrush x:Key="TextMuted" Color="#64748B"/>
-        <SolidColorBrush x:Key="AccentPrimary" Color="#38BDF8"/>
-        <SolidColorBrush x:Key="AccentHover" Color="#0EA5E9"/>
-        <SolidColorBrush x:Key="AccentSoft" Color="#2238BDF8"/>
+        <SolidColorBrush x:Key="AccentPrimary" Color="#3898B8"/>
+        <SolidColorBrush x:Key="AccentHover" Color="#2D7E9A"/>
+        <SolidColorBrush x:Key="AccentSoft" Color="#283898B8"/>
         <SolidColorBrush x:Key="StatusOnline" Color="#22C55E"/>
         <SolidColorBrush x:Key="StatusOffline" Color="#EF4444"/>
 
@@ -33,6 +33,10 @@
         </Style>
 
         <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource {x:Type ui:Button}}">
+            <Setter Property="MouseOverBackground" Value="#283898B8"/>
+            <Setter Property="PressedBackground" Value="#383898B8"/>
+            <Setter Property="MouseOverBorderBrush" Value="#3898B8"/>
+            <Setter Property="PressedBorderBrush" Value="#3898B8"/>
             <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
             <Setter Property="RenderTransform">
                 <Setter.Value>
@@ -99,7 +103,7 @@
                         </Border>
 
                         <TextBlock Text="MONITORING" Style="{StaticResource SidebarSectionLabel}"/>
-                        <ui:Button x:Name="BtnNavDashboard" Content="Infrastruktura" Height="40" Margin="0,0,0,4" Padding="12,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Primary" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="3,0,0,0" Foreground="{DynamicResource AccentPrimary}" Click="BtnNavDashboard_Click">
+                        <ui:Button x:Name="BtnNavDashboard" Content="Infrastruktura" Height="40" Margin="0,0,0,4" Padding="12,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Appearance="Secondary" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="3,0,0,0" Foreground="{DynamicResource TextPrimary}" Click="BtnNavDashboard_Click">
                             <ui:Button.Icon>
                                 <ui:SymbolIcon Symbol="Server24"/>
                             </ui:Button.Icon>
@@ -196,7 +200,8 @@
                                         <ComboBoxItem Content="Online"/>
                                         <ComboBoxItem Content="Offline"/>
                                     </ComboBox>
-                                    <ui:Button Content="+ Dodaj Serwer" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnAddServer_Click" Padding="18,8"/>
+                                    <ui:Button x:Name="BtnScanNetwork" Content="Skanuj sieć" Appearance="Secondary" Margin="0,0,8,0" Click="BtnScanNetwork_Click" Padding="14,8"/>
+                                    <ui:Button Content="+ Dodaj Serwer" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnAddServer_Click" Padding="18,8"/>
                                 </StackPanel>
                                 <DockPanel>
                                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
@@ -211,17 +216,23 @@
                         </DockPanel>
                     </Border>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl x:Name="ServerItemsControl">
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="4">
+                        <ItemsControl x:Name="ServerItemsControl" ClipToBounds="False" Padding="4">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal"/>
+                                    <WrapPanel Orientation="Horizontal" ClipToBounds="False"/>
                                 </ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
 
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Width="320" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Margin="0,0,15,15" Padding="18" Cursor="Hand" MouseDown="ServerCard_MouseDown" RenderTransformOrigin="0.5,0.5">
+                                    <Border Width="320" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Margin="8" Padding="18" Cursor="Hand" MouseDown="ServerCard_MouseDown" RenderTransformOrigin="0.5,0.5">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Edytuj serwer" Click="MenuEditServer_Click"/>
+                                                <MenuItem Header="Obudź (Wake-on-LAN)" Click="MenuWakeServer_Click"/>
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
                                         <Border.RenderTransform>
                                             <ScaleTransform ScaleX="1" ScaleY="1"/>
                                         </Border.RenderTransform>
@@ -231,7 +242,7 @@
                                                     <EventTrigger RoutedEvent="MouseEnter">
                                                         <BeginStoryboard>
                                                             <Storyboard>
-                                                                <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#38BDF8" Duration="0:0:0.16"/>
+                                                                <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#3898B8" Duration="0:0:0.16"/>
                                                                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1.015" Duration="0:0:0.16"/>
                                                                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1.015" Duration="0:0:0.16"/>
                                                             </Storyboard>
@@ -240,7 +251,7 @@
                                                     <EventTrigger RoutedEvent="MouseLeave">
                                                         <BeginStoryboard>
                                                             <Storyboard>
-                                                                <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#334155" Duration="0:0:0.16"/>
+                                                                <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#283040" Duration="0:0:0.16"/>
                                                                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.16"/>
                                                                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.16"/>
                                                             </Storyboard>
@@ -273,17 +284,27 @@
                                                     <TextBlock Text="{Binding HasSavedPasswordText}" Foreground="{DynamicResource AccentPrimary}" FontSize="12" HorizontalAlignment="Right"/>
                                                 </DockPanel>
                                                 <DockPanel Margin="0,0,0,5">
-                                                    <TextBlock Text="Typ:" Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
-                                                    <TextBlock Text="{Binding Type}" Foreground="{DynamicResource TextPrimary}" FontSize="12" HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="System / Typ:" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"/>
+                                                    <Border Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="1" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
+                                                        <TextBlock Text="{Binding OsBadge}" Foreground="{DynamicResource TextPrimary}" FontSize="10" FontWeight="Bold"/>
+                                                    </Border>
                                                 </DockPanel>
                                             </StackPanel>
 
-                                            <Border Background="{DynamicResource BgInput}" CornerRadius="6" Padding="10,8">
-                                                <DockPanel>
-                                                    <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="Terminal ➔" Foreground="{DynamicResource AccentPrimary}" FontSize="12" FontWeight="Bold" HorizontalAlignment="Right"/>
-                                                </DockPanel>
-                                            </Border>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="8"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" Background="{DynamicResource BgInput}" CornerRadius="6" Padding="10,8">
+                                                    <DockPanel>
+                                                        <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="Terminal ➔" Foreground="{DynamicResource AccentPrimary}" FontSize="12" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                                    </DockPanel>
+                                                </Border>
+                                                <ui:Button Grid.Column="2" Content="Obudź" Appearance="Secondary" Padding="10,7" Click="BtnWakeCard_Click" ToolTip="Wyślij Wake-on-LAN"/>
+                                            </Grid>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>

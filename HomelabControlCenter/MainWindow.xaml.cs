@@ -1258,11 +1258,11 @@ namespace HomelabControlCenter
         private void SetActiveButton(Wpf.Ui.Controls.Button btn)
         {
             ResetNavButtons();
-            btn.Appearance = ControlAppearance.Primary;
+            btn.Appearance = ControlAppearance.Secondary;
             btn.SetResourceReference(Control.BackgroundProperty, "AccentSoft");
             btn.SetResourceReference(Control.BorderBrushProperty, "AccentPrimary");
             btn.BorderThickness = new Thickness(3, 0, 0, 0);
-            btn.SetResourceReference(Control.ForegroundProperty, "AccentPrimary");
+            btn.SetResourceReference(Control.ForegroundProperty, "TextPrimary");
         }
 
         private void HideAllViews()
@@ -1353,6 +1353,119 @@ namespace HomelabControlCenter
                 _ = RefreshStatusesAsync();
                 LogEvent("INFO", $"Dodano host {dialog.ServerName} ({dialog.ServerIp}).");
                 ShowToast("Dodano host", dialog.ServerName);
+            }
+        }
+
+        private async void BtnScanNetwork_Click(object sender, RoutedEventArgs e)
+        {
+            BtnScanNetwork.IsEnabled = false;
+            try
+            {
+                var knownIps = new HashSet<string>(
+                    Servers.Select(s => s.IpAddress.Trim()),
+                    StringComparer.OrdinalIgnoreCase);
+
+                ShowToast("Skanowanie sieci", "Sprawdzam lokalną tablicę ARP i porty...");
+                var found = await NetworkScannerService.ScanLocalArpHostsAsync(knownIps);
+                if (found.Count == 0)
+                {
+                    MessageBox.Show(
+                        "Nie wykryto nowych urządzeń w lokalnej sieci (ARP).",
+                        "Skanowanie sieci",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                var first = found[0];
+                var confirm = MessageBox.Show(
+                    $"Wykryto nowy serwer:\n• IP: {first.IpAddress}\n• Host: {first.Hostname}\n• MAC: {first.MacAddress}\n• Porty: {first.OpenPortsSummary}\n• Typ: {first.DetectedOs}\n\nCzy dodać go teraz?",
+                    "Wykryto nowy serwer",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (confirm != MessageBoxResult.Yes)
+                    return;
+
+                var prefilled = new ServerNode
+                {
+                    Name = first.Hostname == first.IpAddress ? $"Host {first.IpAddress}" : first.Hostname,
+                    IpAddress = first.IpAddress,
+                    Username = "root",
+                    MacAddress = first.MacAddress,
+                    Type = first.DetectedOs,
+                    RememberPassword = true
+                };
+
+                var dialog = new AddServerWindow(prefilled) { Owner = this };
+                if (dialog.ShowDialog() == true)
+                {
+                    Servers.Add(new ServerNode
+                    {
+                        Name = dialog.ServerName,
+                        IpAddress = dialog.ServerIp,
+                        Username = dialog.ServerUser,
+                        Password = dialog.RememberPassword ? dialog.ServerPassword : string.Empty,
+                        MacAddress = dialog.ServerMac,
+                        RememberPassword = dialog.RememberPassword,
+                        Type = first.DetectedOs,
+                        StatusText = "Oczekuje"
+                    });
+                    await SaveCurrentConfigurationAsync();
+                    _ = RefreshStatusesAsync();
+                    ShowToast("Dodano host", dialog.ServerName);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Błąd podczas skanowania sieci: {ex.Message}", "Błąd", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BtnScanNetwork.IsEnabled = true;
+            }
+        }
+
+        private async void BtnWakeCard_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement element && element.DataContext is ServerNode server)
+                await WakeServerWithFeedbackAsync(server);
+        }
+
+        private async void MenuWakeServer_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is System.Windows.Controls.MenuItem item && item.DataContext is ServerNode server)
+                await WakeServerWithFeedbackAsync(server);
+        }
+
+        private async void MenuEditServer_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is System.Windows.Controls.MenuItem item && item.DataContext is ServerNode server)
+            {
+                _selectedServer = server;
+                BtnEditServer_Click(sender, e);
+            }
+        }
+
+        private async Task WakeServerWithFeedbackAsync(ServerNode server)
+        {
+            if (string.IsNullOrWhiteSpace(server.MacAddress))
+            {
+                ShowToast("Brak adresu MAC", $"Uzupełnij MAC dla {server.Name} w oknie edycji.");
+                _selectedServer = server;
+                BtnEditServer_Click(this, new RoutedEventArgs());
+                return;
+            }
+
+            try
+            {
+                var result = await WakeMobileHostAsync(server.IpAddress, CancellationToken.None);
+                ShowToast("Wake-on-LAN wysłany", $"{server.Name} ({result.MacAddress})");
+            }
+            catch (Exception ex)
+            {
+                ShowToast("Błąd Wake-on-LAN", ex.Message);
             }
         }
 
