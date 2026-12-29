@@ -63,6 +63,7 @@ public sealed class ServerNode : INotifyPropertyChanged
         get
         {
             string combined = $"{Type} {Name}".ToLowerInvariant();
+            if (combined.Contains("router") || combined.Contains("mikrotik") || combined.Contains("gateway")) return "ROUTER";
             if (combined.Contains("proxmox") || combined.Contains("pve")) return "PROXMOX";
             if (combined.Contains("debian")) return "DEBIAN";
             if (combined.Contains("ubuntu")) return "UBUNTU";
@@ -85,7 +86,11 @@ public sealed class ServerNode : INotifyPropertyChanged
     public bool IsOnline
     {
         get => _isOnline;
-        set => SetField(ref _isOnline, value);
+        set
+        {
+            if (SetField(ref _isOnline, value))
+                OnPropertyChanged(nameof(LatencyText));
+        }
     }
 
     public long? LatencyMs
@@ -110,7 +115,10 @@ public sealed class ServerNode : INotifyPropertyChanged
         set => SetField(ref _statusText, value);
     }
 
-    public string LatencyText => LatencyMs.HasValue && LatencyMs.Value >= 0 ? $"{LatencyMs} ms" : "—";
+    public string LatencyText =>
+        !IsOnline || !LatencyMs.HasValue || LatencyMs.Value < 0
+            ? "—"
+            : LatencyMs.Value == 0 ? "<1 ms" : $"{LatencyMs.Value} ms";
     public string HasSavedPasswordText => RememberPassword ? "w pamięci" : "nie";
 
     public event PropertyChangedEventHandler? PropertyChanged;

@@ -341,19 +341,23 @@ namespace HomelabControlCenter
                         else
                         {
                             using var ping = new Ping();
+                            var pingSw = Stopwatch.StartNew();
                             var reply = await ping.SendPingAsync(targetIp, 1200);
+                            pingSw.Stop();
                             IPAddress? replyIp = reply.Address?.IsIPv4MappedToIPv6 == true
                                 ? reply.Address.MapToIPv4()
                                 : reply.Address;
 
                             if (reply.Status == IPStatus.Success &&
-                                reply.RoundtripTime >= 0 &&
                                 replyIp != null &&
                                 replyIp.Equals(targetIp))
                             {
                                 online = true;
-                                latencyMs = reply.RoundtripTime;
-                                details.Add($"ping={latencyMs}ms");
+                                latencyMs = reply.RoundtripTime > 0
+                                    ? reply.RoundtripTime
+                                    : pingSw.ElapsedMilliseconds;
+                                string rttLabel = latencyMs == 0 ? "<1 ms" : $"{latencyMs}ms";
+                                details.Add($"ping={rttLabel}");
                             }
                             else if (reply.Status == IPStatus.Success && replyIp != null && !replyIp.Equals(targetIp))
                             {
@@ -540,10 +544,13 @@ namespace HomelabControlCenter
 
         private async Task<MobileWolResult> WakeMobileHostAsync(
             string hostId,
+            string? macOverride,
             CancellationToken cancellationToken)
         {
             var server = FindServerByIdOrAddress(hostId);
-            string formattedMac = MacAddressService.Normalize(server.MacAddress);
+            string formattedMac = !string.IsNullOrWhiteSpace(macOverride)
+                ? MacAddressService.Normalize(macOverride)
+                : MacAddressService.Normalize(server.MacAddress);
             if (string.IsNullOrEmpty(formattedMac))
                 throw new InvalidOperationException($"Host {server.Name} nie ma poprawnego adresu MAC dla Wake-on-LAN.");
 
@@ -1544,60 +1551,51 @@ namespace HomelabControlCenter
                 if (found.Count == 0)
                 {
                     TxtRefreshStatus.Text = "Skanowanie: brak nowych hostów";
-                    MessageBox.Show(
-                        "Nie wykryto nowych urządzeń w lokalnej podsieci.",
-                        "Skanowanie sieci",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                    ShowToast("Skanowanie sieci", "Nie wykryto nowych urządzeń w lokalnej podsieci.");
                     return;
                 }
 
                 TxtRefreshStatus.Text = $"Wykryto {found.Count} nowych hostów";
-                var first = found[0];
-                string extraNote = found.Count > 1 ? $"\n(Łącznie wykryto: {found.Count} nowych hostów)" : string.Empty;
-                var confirm = MessageBox.Show(
-                    $"Wykryto nowy serwer:\n• IP: {first.IpAddress}\n• Host: {first.Hostname}\n• MAC: {(string.IsNullOrEmpty(first.MacAddress) ? "brak" : first.MacAddress)}\n• Porty: {first.OpenPortsSummary}\n• Typ: {first.DetectedOs}{extraNote}\n\nCzy dodać go teraz?",
-                    "Wykryto nowy serwer",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (confirm != MessageBoxResult.Yes)
+                var resultsWindow = new ScanResultsWindow(found) { Owner = this };
+                if (resultsWindow.ShowDialog() != true || resultsWindow.SelectedHosts.Count == 0)
                     return;
 
-                var prefilled = new ServerNode
+                int addedCount = 0;
+                foreach (var host in resultsWindow.SelectedHosts)
                 {
-                    Name = first.Hostname == first.IpAddress ? $"Host {first.IpAddress}" : first.Hostname,
-                    IpAddress = first.IpAddress,
-                    Username = "root",
-                    MacAddress = first.MacAddress,
-                    Type = first.DetectedOs,
-                    RememberPassword = true
-                };
+                    if (Servers.Any(s => string.Equals(s.IpAddress, host.IpAddress, StringComparison.OrdinalIgnoreCase)))
+                        continue;
 
-                var dialog = new AddServerWindow(prefilled) { Owner = this };
-                if (dialog.ShowDialog() == true)
-                {
+                    string displayName = !string.IsNullOrWhiteSpace(host.Hostname) && host.Hostname != host.IpAddress
+                        ? host.Hostname
+                        : (!string.IsNullOrEmpty(host.Vendor) ? $"{host.Vendor} ({host.IpAddress})" : $"Host {host.IpAddress}");
+
                     Servers.Add(new ServerNode
                     {
-                        Name = dialog.ServerName,
-                        IpAddress = dialog.ServerIp,
-                        Username = dialog.ServerUser,
-                        Password = dialog.RememberPassword ? dialog.ServerPassword : string.Empty,
-                        MacAddress = dialog.ServerMac,
-                        RememberPassword = dialog.RememberPassword,
-                        Type = first.DetectedOs,
+                        Name = displayName,
+                        IpAddress = host.IpAddress,
+                        Username = "root",
+                        MacAddress = host.MacAddress,
+                        Type = host.DetectedOs,
+                        RememberPassword = true,
                         StatusText = "Oczekuje"
                     });
+                    addedCount++;
+                }
+
+                if (addedCount > 0)
+                {
                     await SaveCurrentConfigurationAsync();
                     _ = RefreshStatusesAsync();
-                    ShowToast("Dodano host", dialog.ServerName);
+                    LogEvent("INFO", $"Dodano {addedCount} hostów ze skanera LAN.");
+                    ShowToast("Dodano hosty", $"Dodano {addedCount} nowych urządzeń do listy.");
                 }
             }
             catch (Exception ex)
             {
                 TxtRefreshStatus.Text = "Błąd skanowania";
                 LogEvent("ERROR", $"Skaner sieci: {ex.Message}");
-                MessageBox.Show($"Błąd podczas skanowania sieci: {ex.Message}", "Błąd", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowToast("Błąd skanowania sieci", ex.Message, true);
             }
             finally
             {
@@ -1648,7 +1646,7 @@ namespace HomelabControlCenter
 
             try
             {
-                var result = await WakeMobileHostAsync(server.IpAddress, CancellationToken.None);
+                var result = await WakeMobileHostAsync(server.IpAddress, null, CancellationToken.None);
                 ShowToast("Wake-on-LAN wysłany", $"{server.Name} ({result.MacAddress})");
             }
             catch (Exception ex)
@@ -1685,6 +1683,8 @@ namespace HomelabControlCenter
 
         private void ServerCard_MouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (e.ChangedButton != MouseButton.Left)
+                return;
             if (sender is FrameworkElement element && element.DataContext is ServerNode server)
             {
                 _selectedServer = server;
@@ -2266,12 +2266,18 @@ namespace HomelabControlCenter
                         {
                             try
                             {
+                                var pingSw = Stopwatch.StartNew();
                                 var reply = p.Send(ip, 350);
-                                if (reply.Status == IPStatus.Success)
+                                pingSw.Stop();
+                                if (reply.Status == IPStatus.Success &&
+                                    reply.Address != null &&
+                                    reply.Address.ToString() == ip)
                                 {
+                                    long rtt = reply.RoundtripTime > 0 ? reply.RoundtripTime : pingSw.ElapsedMilliseconds;
+                                    string rttText = rtt == 0 ? "<1 ms" : $"{rtt} ms";
                                     Dispatcher.Invoke(() =>
                                     {
-                                        TxtNetworkScanOutput.Text += "[ONLINE] " + ip + " (RTT: " + reply.RoundtripTime + " ms)\n";
+                                        TxtNetworkScanOutput.Text += $"[ONLINE] {ip} (RTT: {rttText})\n";
                                         TxtNetworkScanOutput.ScrollToEnd();
                                     });
                                 }
@@ -2478,13 +2484,19 @@ namespace HomelabControlCenter
                     {
                         try
                         {
+                            var pingSw = Stopwatch.StartNew();
                             var reply = ping.Send(target, 1000);
+                            pingSw.Stop();
                             Dispatcher.Invoke(() =>
                             {
                                 if (reply.Status == IPStatus.Success)
-                                    TxtNetworkScanOutput.Text += "[SEQ " + i + "] Odpowiedź: czas=" + reply.RoundtripTime + "ms\n";
+                                {
+                                    long rtt = reply.RoundtripTime > 0 ? reply.RoundtripTime : pingSw.ElapsedMilliseconds;
+                                    string rttText = rtt == 0 ? "<1 ms" : $"{rtt} ms";
+                                    TxtNetworkScanOutput.Text += $"[SEQ {i}] Odpowiedź: czas={rttText}\n";
+                                }
                                 else
-                                    TxtNetworkScanOutput.Text += "[SEQ " + i + "] Timeout\n";
+                                    TxtNetworkScanOutput.Text += $"[SEQ {i}] {reply.Status}\n";
                                 TxtNetworkScanOutput.ScrollToEnd();
                             });
                         }

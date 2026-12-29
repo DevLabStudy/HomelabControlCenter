@@ -16,6 +16,7 @@ public sealed record DiscoveredHost(
     string IpAddress,
     string Hostname,
     string MacAddress,
+    string Vendor,
     string DetectedOs,
     string OpenPortsSummary);
 
@@ -37,7 +38,7 @@ public sealed record LanAdapterInfo(
 
 public static partial class NetworkScannerService
 {
-    private static readonly int[] ProbePorts = [22, 80, 443, 445, 3389, 8006, 8080];
+    private static readonly int[] ProbePorts = [22, 80, 443, 445, 3389, 8006, 8080, 8291];
     private static readonly string[] VirtualMarkers =
     [
         "vEthernet", "Hyper-V", "WSL", "Docker", "VMware", "VirtualBox",
@@ -206,9 +207,10 @@ public static partial class NetworkScannerService
                     return null;
 
                 string hostname = await TryResolveHostnameAsync(ip, cancellationToken);
-                string detectedOs = GuessOsFromPorts(openPorts, hostname);
+                string vendor = LookupVendorByMac(mac);
+                string detectedOs = GuessOsFromPorts(openPorts, hostname, vendor);
                 string portsText = openPorts.Count > 0 ? string.Join(", ", openPorts.OrderBy(p => p)) : "ARP/ICMP";
-                return new DiscoveredHost(ip, hostname, mac, detectedOs, portsText);
+                return new DiscoveredHost(ip, hostname, mac, vendor, detectedOs, portsText);
             }
             catch
             {
@@ -333,21 +335,109 @@ public static partial class NetworkScannerService
         }
     }
 
-    private static string GuessOsFromPorts(List<int> openPorts, string hostname)
+    private static string GuessOsFromPorts(List<int> openPorts, string hostname, string vendor)
     {
-        string lower = hostname.ToLowerInvariant();
+        string lower = $"{hostname} {vendor}".ToLowerInvariant();
+        if (openPorts.Contains(8291) || lower.Contains("mikrotik") || lower.Contains("router") ||
+            lower.Contains("ubiquiti") || lower.Contains("unifi") || lower.Contains("gateway"))
+            return "ROUTER";
         if (openPorts.Contains(8006) || lower.Contains("proxmox") || lower.Contains("pve"))
-            return "Proxmox VE";
+            return "PROXMOX";
         if (lower.Contains("debian"))
-            return "Debian";
+            return "DEBIAN";
         if (lower.Contains("ubuntu"))
-            return "Ubuntu";
+            return "UBUNTU";
         if (lower.Contains("win") || openPorts.Contains(3389) || openPorts.Contains(445))
-            return "Windows";
-        if (openPorts.Contains(22))
-            return "Linux";
-        return "Server";
+            return "WINDOWS";
+        if (openPorts.Contains(22) || lower.Contains("raspberry") || lower.Contains("synology") || lower.Contains("qnap"))
+            return "LINUX";
+        return "LINUX";
     }
+
+    public static string LookupVendorByMac(string mac)
+    {
+        if (string.IsNullOrWhiteSpace(mac))
+            return string.Empty;
+
+        string hex = new string(mac.Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
+        if (hex.Length < 6)
+            return string.Empty;
+
+        string oui = $"{hex[..2]}:{hex[2..4]}:{hex[4..6]}";
+        return KnownOuiVendors.TryGetValue(oui, out var vendor) ? vendor : string.Empty;
+    }
+
+    private static readonly Dictionary<string, string> KnownOuiVendors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // MikroTik
+        ["64:D1:54"] = "MikroTik",
+        ["4C:5E:0C"] = "MikroTik",
+        ["D4:CA:6D"] = "MikroTik",
+        ["B8:69:F4"] = "MikroTik",
+        ["CC:2D:E0"] = "MikroTik",
+        ["00:0C:42"] = "MikroTik",
+        ["E4:8D:8C"] = "MikroTik",
+        ["74:4D:28"] = "MikroTik",
+        ["C4:AD:34"] = "MikroTik",
+        ["18:FD:74"] = "MikroTik",
+        ["48:8F:5A"] = "MikroTik",
+        ["DC:2C:6E"] = "MikroTik",
+        // Raspberry Pi
+        ["B8:27:EB"] = "Raspberry Pi",
+        ["DC:A6:32"] = "Raspberry Pi",
+        ["E4:5F:01"] = "Raspberry Pi",
+        ["28:CD:C1"] = "Raspberry Pi",
+        ["D8:3A:DD"] = "Raspberry Pi",
+        ["2C:CF:67"] = "Raspberry Pi",
+        // HP / HPE
+        ["00:1B:78"] = "HP",
+        ["00:25:B3"] = "HP",
+        ["3C:D9:2B"] = "HP",
+        ["94:57:A5"] = "HP",
+        ["D4:C9:EF"] = "HP",
+        ["EC:B1:D7"] = "HP",
+        ["1C:C1:DE"] = "HPE",
+        ["9C:8E:99"] = "HPE",
+        // Dell
+        ["00:14:22"] = "Dell",
+        ["14:FE:B5"] = "Dell",
+        ["18:03:73"] = "Dell",
+        ["24:6E:96"] = "Dell",
+        ["54:9F:35"] = "Dell",
+        ["B0:83:FE"] = "Dell",
+        ["F8:BC:12"] = "Dell",
+        ["D4:BE:D9"] = "Dell",
+        // Fujitsu
+        ["00:19:99"] = "Fujitsu",
+        ["00:0B:5D"] = "Fujitsu",
+        ["00:17:42"] = "Fujitsu",
+        ["90:1B:0E"] = "Fujitsu",
+        // Intel
+        ["00:1B:21"] = "Intel",
+        ["00:1E:67"] = "Intel",
+        ["3C:FD:FE"] = "Intel",
+        ["40:8D:5C"] = "Intel",
+        ["68:05:CA"] = "Intel",
+        ["80:86:F2"] = "Intel",
+        ["A0:36:9F"] = "Intel",
+        ["B4:96:91"] = "Intel",
+        ["D8:5E:D3"] = "Intel",
+        // Synology / QNAP / Ubiquiti / TP-Link / Proxmox-KVM
+        ["00:11:32"] = "Synology",
+        ["90:09:D0"] = "Synology",
+        ["24:5E:BE"] = "QNAP",
+        ["00:08:9B"] = "QNAP",
+        ["78:8A:20"] = "Ubiquiti",
+        ["F0:9F:C2"] = "Ubiquiti",
+        ["18:E8:29"] = "Ubiquiti",
+        ["68:D7:9A"] = "Ubiquiti",
+        ["50:C7:BF"] = "TP-Link",
+        ["B0:BE:76"] = "TP-Link",
+        ["52:54:00"] = "QEMU / KVM",
+        ["00:0C:29"] = "VMware",
+        ["00:50:56"] = "VMware",
+        ["00:15:5D"] = "Hyper-V"
+    };
 
     private static bool IsPrivateIpv4(string ip)
     {

@@ -4,37 +4,37 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         Title="Dodaj Serwer" Height="590" Width="460"
         Icon="devlab_icon.ico"
-        WindowStartupLocation="CenterOwner" Background="#080C14" ResizeMode="NoResize">
+        WindowStartupLocation="CenterOwner" Background="#0A0B0E" ResizeMode="NoResize">
 
     <Grid Margin="22">
         <StackPanel>
-            <TextBlock x:Name="TxtWindowTitle" Text="Dodaj Serwer" Foreground="White" FontSize="20" FontWeight="Bold" Margin="0,0,0,18"/>
+            <TextBlock x:Name="TxtWindowTitle" Text="Dodaj Serwer" Foreground="#F1F5F9" FontSize="20" FontWeight="Bold" Margin="0,0,0,18"/>
 
-            <TextBlock Text="Nazwa serwera (np. Proxmox, NAS):" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
-            <TextBox x:Name="TxtServerName" Text="Proxmox VE" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
+            <TextBlock Text="Nazwa serwera (np. Proxmox, NAS):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+            <TextBox x:Name="TxtServerName" Text="Proxmox VE" Background="#111318" Foreground="#F1F5F9" BorderBrush="#222938" Margin="0,0,0,12" Padding="8,6"/>
 
-            <TextBlock Text="Adres IP / Hostname:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
-            <TextBox x:Name="TxtServerIp" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
+            <TextBlock Text="Adres IP / Hostname:" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+            <TextBox x:Name="TxtServerIp" Background="#111318" Foreground="#F1F5F9" BorderBrush="#222938" Margin="0,0,0,12" Padding="8,6"/>
 
-            <TextBlock Text="Użytkownik SSH:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
-            <TextBox x:Name="TxtServerUser" Text="root" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
+            <TextBlock Text="Użytkownik SSH:" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+            <TextBox x:Name="TxtServerUser" Text="root" Background="#111318" Foreground="#F1F5F9" BorderBrush="#222938" Margin="0,0,0,12" Padding="8,6"/>
 
-            <TextBlock x:Name="TxtPasswordLabel" Text="Hasło SSH:" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
-            <PasswordBox x:Name="TxtServerPassword" Background="#101726" Foreground="White" Margin="0,0,0,12" Padding="8,6"/>
+            <TextBlock x:Name="TxtPasswordLabel" Text="Hasło SSH:" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+            <PasswordBox x:Name="TxtServerPassword" Background="#111318" Foreground="#F1F5F9" BorderBrush="#222938" Margin="0,0,0,12" Padding="8,6"/>
 
-            <TextBlock Text="Adres MAC (opcjonalnie, dla Wake-on-LAN):" Foreground="#8A94A6" FontSize="12" Margin="0,0,0,4"/>
+            <TextBlock Text="Adres MAC (opcjonalnie, dla Wake-on-LAN):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
             <Grid Margin="0,0,0,4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="8"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="TxtServerMac" Grid.Column="0" Background="#101726" Foreground="White" Padding="8,6"/>
-                <ui:Button x:Name="BtnLookupMac" Content="Wykryj z ARP" Grid.Column="2" Appearance="Secondary" Click="BtnLookupMac_Click" Padding="10,6"/>
+                <TextBox x:Name="TxtServerMac" Grid.Column="0" Background="#111318" Foreground="#F1F5F9" BorderBrush="#222938" Padding="8,6"/>
+                <ui:Button x:Name="BtnLookupMac" Content="Wykryj z ARP" Grid.Column="2" Appearance="Secondary" Background="#111318" BorderBrush="#222938" Foreground="#F1F5F9" MouseOverBackground="#283898B8" MouseOverBorderBrush="#3898B8" Click="BtnLookupMac_Click" Padding="10,6"/>
             </Grid>
-            <TextBlock x:Name="TxtMacStatus" Text="Format: XX:XX:XX:XX:XX:XX lub XX-XX-XX-XX-XX-XX" Foreground="#8A94A6" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <TextBlock x:Name="TxtMacStatus" Text="Format: XX:XX:XX:XX:XX:XX lub XX-XX-XX-XX-XX-XX" Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-            <CheckBox x:Name="ChkRememberPassword" Content="Zapamiętaj hasło dla tego węzła" Foreground="#00A3FF" IsChecked="True" Margin="0,4,0,22"/>
+            <CheckBox x:Name="ChkRememberPassword" Content="Zapamiętaj hasło dla tego węzła" Foreground="#3898B8" IsChecked="True" Margin="0,4,0,22"/>
 
             <Grid HorizontalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
@@ -43,8 +43,8 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <ui:Button Content="Anuluj" Grid.Column="0" Appearance="Secondary" HorizontalAlignment="Stretch" Click="BtnCancel_Click" Padding="0,10"/>
-                <ui:Button x:Name="BtnSave" Content="Zapisz Serwer" Grid.Column="2" Appearance="Primary" Background="#FF5500" BorderBrush="#FF5500" HorizontalAlignment="Stretch" Click="BtnSave_Click" Padding="0,10"/>
+                <ui:Button Content="Anuluj" Grid.Column="0" Appearance="Secondary" Background="#111318" BorderBrush="#222938" Foreground="#F1F5F9" MouseOverBackground="#283898B8" MouseOverBorderBrush="#3898B8" HorizontalAlignment="Stretch" Click="BtnCancel_Click" Padding="0,10"/>
+                <ui:Button x:Name="BtnSave" Content="Zapisz Serwer" Grid.Column="2" Appearance="Primary" Background="#3898B8" BorderBrush="#3898B8" Foreground="#F1F5F9" MouseOverBackground="#2C7A94" MouseOverBorderBrush="#2C7A94" HorizontalAlignment="Stretch" Click="BtnSave_Click" Padding="0,10"/>
             </Grid>
         </StackPanel>
     </Grid>

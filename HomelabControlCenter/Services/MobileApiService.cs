@@ -36,7 +36,7 @@ public sealed class MobileApiService : IAsyncDisposable
     private readonly Func<IReadOnlyList<MobileServiceStatus>> _services;
     private readonly Func<IReadOnlyList<MobileEvent>> _events;
     private readonly Func<string, string, CancellationToken, Task<MobileExecResult>>? _execHost;
-    private readonly Func<string, CancellationToken, Task<MobileWolResult>>? _wakeHost;
+    private readonly Func<string, string?, CancellationToken, Task<MobileWolResult>>? _wakeHost;
     private readonly Func<CancellationToken, Task<MobileDockerSnapshot>>? _getDocker;
     private readonly Func<string, string, CancellationToken, Task>? _dockerAction;
     private readonly List<WebSocket> _webSockets = new();
@@ -53,7 +53,7 @@ public sealed class MobileApiService : IAsyncDisposable
         Func<IReadOnlyList<MobileServiceStatus>> services,
         Func<IReadOnlyList<MobileEvent>> events,
         Func<string, string, CancellationToken, Task<MobileExecResult>>? execHost = null,
-        Func<string, CancellationToken, Task<MobileWolResult>>? wakeHost = null,
+        Func<string, string?, CancellationToken, Task<MobileWolResult>>? wakeHost = null,
         Func<CancellationToken, Task<MobileDockerSnapshot>>? getDocker = null,
         Func<string, string, CancellationToken, Task>? dockerAction = null)
     {
@@ -190,7 +190,13 @@ public sealed class MobileApiService : IAsyncDisposable
                     return Results.Json(new { error = "Wake-on-LAN nie jest skonfigurowany." }, statusCode: 501);
                 try
                 {
-                    var result = await _wakeHost(Uri.UnescapeDataString(id), ct);
+                    string? macOverride = null;
+                    if (request.ContentLength is > 0 && request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        var wolBody = await JsonSerializer.DeserializeAsync<WolCommandRequest>(request.Body, JsonOptions, ct);
+                        macOverride = wolBody?.MacAddress;
+                    }
+                    var result = await _wakeHost(Uri.UnescapeDataString(id), macOverride, ct);
                     return Results.Json(result);
                 }
                 catch (KeyNotFoundException ex)
@@ -728,6 +734,11 @@ public sealed class MobilePairingPayload
 public sealed class ExecCommandRequest
 {
     public string Command { get; set; } = string.Empty;
+}
+
+public sealed class WolCommandRequest
+{
+    public string? MacAddress { get; set; }
 }
 
 public sealed record MobileExecResult(
