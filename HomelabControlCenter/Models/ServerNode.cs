@@ -10,6 +10,8 @@ public sealed class ServerNode : INotifyPropertyChanged
     private string _ipAddress = string.Empty;
     private string _username = string.Empty;
     private string _type = "Server";
+    private string _macAddress = string.Empty;
+    private bool _rememberPassword;
     private bool _isOnline;
     private long? _latencyMs;
     private Brush _statusColor = Brushes.Gray;
@@ -40,8 +42,21 @@ public sealed class ServerNode : INotifyPropertyChanged
     }
 
     public string Password { get; set; } = string.Empty;
-    public string MacAddress { get; set; } = string.Empty;
-    public bool RememberPassword { get; set; }
+    public string MacAddress
+    {
+        get => _macAddress;
+        set => SetField(ref _macAddress, value);
+    }
+
+    public bool RememberPassword
+    {
+        get => _rememberPassword;
+        set
+        {
+            if (SetField(ref _rememberPassword, value))
+                OnPropertyChanged(nameof(HasSavedPasswordText));
+        }
+    }
 
     public bool IsOnline
     {

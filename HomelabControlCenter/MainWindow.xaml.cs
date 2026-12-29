@@ -428,13 +428,11 @@ namespace HomelabControlCenter
             CancellationToken cancellationToken)
         {
             var server = FindServerByIdOrAddress(hostId);
-            string normalizedMac = new string(server.MacAddress
-                .Where(c => Uri.IsHexDigit(c))
-                .ToArray())
-                .ToUpperInvariant();
-            if (normalizedMac.Length != 12)
+            string formattedMac = MacAddressService.Normalize(server.MacAddress);
+            if (string.IsNullOrEmpty(formattedMac))
                 throw new InvalidOperationException($"Host {server.Name} nie ma poprawnego adresu MAC dla Wake-on-LAN.");
 
+            string normalizedMac = formattedMac.Replace(":", "");
             byte[] macBytes = Convert.FromHexString(normalizedMac);
             byte[] magicPacket = new byte[6 + 16 * 6];
             Array.Fill(magicPacket, (byte)0xFF, 0, 6);
@@ -445,7 +443,6 @@ namespace HomelabControlCenter
             await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(IPAddress.Broadcast, 9));
             await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(IPAddress.Broadcast, 7));
 
-            string formattedMac = string.Join(":", Enumerable.Range(0, 6).Select(i => normalizedMac.Substring(i * 2, 2)));
             LogEvent("INFO", $"Wysłano Wake-on-LAN do {server.Name} ({formattedMac}).");
             return new MobileWolResult(true, formattedMac);
         }
@@ -1357,6 +1354,32 @@ namespace HomelabControlCenter
                 LogEvent("INFO", $"Dodano host {dialog.ServerName} ({dialog.ServerIp}).");
                 ShowToast("Dodano host", dialog.ServerName);
             }
+        }
+
+        private async void BtnEditServer_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedServer == null) return;
+
+            var dialog = new AddServerWindow(_selectedServer) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            _selectedServer.Name = dialog.ServerName;
+            _selectedServer.IpAddress = dialog.ServerIp;
+            _selectedServer.Username = dialog.ServerUser;
+            _selectedServer.MacAddress = dialog.ServerMac;
+            _selectedServer.RememberPassword = dialog.RememberPassword;
+            if (!dialog.RememberPassword)
+                _selectedServer.Password = string.Empty;
+            else if (!dialog.KeepExistingPassword)
+                _selectedServer.Password = dialog.ServerPassword;
+
+            TxtSelectedServerName.Text = _selectedServer.Name;
+            TxtSelectedServerIp.Text = "IP Address: " + _selectedServer.IpAddress + " | User: " + _selectedServer.Username;
+
+            await SaveCurrentConfigurationAsync();
+            _ = RefreshStatusesAsync();
+            LogEvent("INFO", $"Zaktualizowano host {_selectedServer.Name} ({_selectedServer.IpAddress}).");
+            ShowToast("Zapisano zmiany", _selectedServer.Name);
         }
 
         private void ServerCard_MouseDown(object sender, MouseButtonEventArgs e)
