@@ -317,16 +317,17 @@ namespace HomelabControlCenter
 
                 await Task.WhenAll(Servers.Select(async server =>
                 {
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        server.IsOnline = false;
-                        server.LatencyMs = null;
-                        server.StatusColor = checkingBrush;
-                        server.StatusText = "Sprawdzanie...";
-                    });
-
+                    bool finished = false;
                     try
                     {
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            server.IsOnline = false;
+                            server.LatencyMs = null;
+                            server.StatusColor = checkingBrush;
+                            server.StatusText = "Sprawdzanie...";
+                        });
+
                         bool online = false;
                         long? latencyMs = null;
                         var details = new List<string>();
@@ -403,6 +404,7 @@ namespace HomelabControlCenter
                             server.StatusColor = online ? onlineBrush : offlineBrush;
                             server.StatusText = online ? "Online" : "Offline";
                         });
+                        finished = true;
 
                         string stateText = online ? "ONLINE" : "OFFLINE";
                         lock (hostLogs)
@@ -417,8 +419,22 @@ namespace HomelabControlCenter
                             server.StatusColor = offlineBrush;
                             server.StatusText = "Offline";
                         });
+                        finished = true;
                         lock (failures)
                             failures.Add($"{server.Name} ({server.IpAddress}): OFFLINE (error={ex.Message})");
+                    }
+                    finally
+                    {
+                        if (!finished)
+                        {
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                server.IsOnline = false;
+                                server.LatencyMs = null;
+                                server.StatusColor = offlineBrush;
+                                server.StatusText = "Offline";
+                            });
+                        }
                     }
                 }));
 
@@ -561,11 +577,56 @@ namespace HomelabControlCenter
             for (int i = 0; i < 16; i++)
                 Buffer.BlockCopy(macBytes, 0, magicPacket, 6 + i * 6, 6);
 
-            using var udp = new UdpClient { EnableBroadcast = true };
-            await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(IPAddress.Broadcast, 9));
-            await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(IPAddress.Broadcast, 7));
+            var broadcastTargets = new HashSet<IPAddress> { IPAddress.Broadcast };
+            try
+            {
+                foreach (NetworkInterface adapter in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (adapter.OperationalStatus != OperationalStatus.Up || IsVirtualOrTunnelAdapter(adapter))
+                        continue;
 
-            LogEvent("INFO", $"Wysłano Wake-on-LAN do {server.Name} ({formattedMac}).");
+                    foreach (UnicastIPAddressInformation unicast in adapter.GetIPProperties().UnicastAddresses)
+                    {
+                        if (unicast.Address.AddressFamily != AddressFamily.InterNetwork || unicast.IPv4Mask == null)
+                            continue;
+
+                        byte[] ipBytes = unicast.Address.GetAddressBytes();
+                        byte[] maskBytes = unicast.IPv4Mask.GetAddressBytes();
+                        byte[] bcastBytes = new byte[4];
+                        for (int i = 0; i < 4; i++)
+                            bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
+
+                        broadcastTargets.Add(new IPAddress(bcastBytes));
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback to IPAddress.Broadcast only if adapter enumeration fails.
+            }
+
+            using var udp = new UdpClient { EnableBroadcast = true };
+            int sentCount = 0;
+            foreach (IPAddress target in broadcastTargets)
+            {
+                foreach (int port in new[] { 9, 7 })
+                {
+                    try
+                    {
+                        await udp.SendAsync(magicPacket, magicPacket.Length, new IPEndPoint(target, port));
+                        sentCount++;
+                    }
+                    catch
+                    {
+                        // Ignore per-interface send failures as long as at least one broadcast succeeds.
+                    }
+                }
+            }
+
+            if (sentCount == 0)
+                throw new InvalidOperationException($"Nie udało się wysłać pakietu Wake-on-LAN do {server.Name}.");
+
+            LogEvent("INFO", $"Wysłano Wake-on-LAN do {server.Name} ({formattedMac}) na {string.Join(", ", broadcastTargets)}.");
             return new MobileWolResult(true, formattedMac);
         }
 

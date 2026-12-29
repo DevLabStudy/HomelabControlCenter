@@ -841,7 +841,7 @@
                     </Border>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <Grid MaxWidth="1040" HorizontalAlignment="Left">
+                        <Grid MaxWidth="1040" HorizontalAlignment="Left" Margin="0,0,12,16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="20"/>
@@ -850,7 +850,7 @@
 
                             <!-- Lewa kolumna: Karty kontaktowe -->
                             <StackPanel Grid.Column="0">
-                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="18" Margin="0,0,0,12">
+                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,0,0,14">
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Content="Kopiuj" Appearance="Secondary" Padding="12,6" VerticalAlignment="Center" Tag="devlabstudy@devlabstudy.ovh" Click="BtnCopyContactEmail_Click"/>
                                         <StackPanel Margin="0,0,12,0">
@@ -861,7 +861,7 @@
                                     </DockPanel>
                                 </Border>
 
-                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="18" Margin="0,0,0,12">
+                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,0,0,14">
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Content="Kopiuj" Appearance="Secondary" Padding="12,6" VerticalAlignment="Center" Tag="support@devlabstudy.ovh" Click="BtnCopyContactEmail_Click"/>
                                         <StackPanel Margin="0,0,12,0">
@@ -872,7 +872,7 @@
                                     </DockPanel>
                                 </Border>
 
-                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="18">
+                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="20">
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Content="Kopiuj" Appearance="Secondary" Padding="12,6" VerticalAlignment="Center" Tag="widzowie@devlabstudy.ovh" Click="BtnCopyContactEmail_Click"/>
                                         <StackPanel Margin="0,0,12,0">
@@ -890,7 +890,7 @@
                                     <DockPanel Margin="0,0,0,14">
                                         <TextBlock Text="Ekosystem DevLabStudy" Foreground="{DynamicResource TextPrimary}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
                                         <Border DockPanel.Dock="Right" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Right">
-                                            <TextBlock x:Name="TxtContactAppVersion" Text="v1.6.3" Foreground="{DynamicResource TextPrimary}" FontSize="11" FontWeight="Bold"/>
+                                            <TextBlock x:Name="TxtContactAppVersion" Text="v1.6.4" Foreground="{DynamicResource TextPrimary}" FontSize="11" FontWeight="Bold"/>
                                         </Border>
                                     </DockPanel>
 
