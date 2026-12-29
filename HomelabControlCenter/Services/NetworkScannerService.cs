@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -18,9 +19,30 @@ public sealed record DiscoveredHost(
     string DetectedOs,
     string OpenPortsSummary);
 
+public sealed record NetworkScanProgress(
+    string SubnetLabel,
+    int Scanned,
+    int Total,
+    int Found);
+
+public sealed record LanAdapterInfo(
+    string Name,
+    string Description,
+    string LocalIp,
+    string SubnetPrefix,
+    string GatewayIp,
+    bool HasGateway,
+    bool IsVirtual,
+    int Priority);
+
 public static partial class NetworkScannerService
 {
-    private static readonly int[] ProbePorts = [22, 8006, 80, 443, 3389];
+    private static readonly int[] ProbePorts = [22, 80, 443, 445, 3389, 8006, 8080];
+    private static readonly string[] VirtualMarkers =
+    [
+        "vEthernet", "Hyper-V", "WSL", "Docker", "VMware", "VirtualBox",
+        "TAP-Windows", "Tailscale", "ZeroTier", "WireGuard", "Hamachi", "Loopback"
+    ];
 
     [GeneratedRegex(@"\b((?:\d{1,3}\.){3}\d{1,3})\b")]
     private static partial Regex Ipv4Regex();
@@ -28,34 +50,165 @@ public static partial class NetworkScannerService
     [GeneratedRegex(@"([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})")]
     private static partial Regex MacTokenRegex();
 
+    public static bool IsVirtualOrTunnelAdapter(NetworkInterface adapter)
+    {
+        if (adapter.NetworkInterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Loopback)
+            return true;
+
+        string combined = $"{adapter.Name} {adapter.Description}";
+        return VirtualMarkers.Any(marker => combined.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static LanAdapterInfo? SelectPrimaryLanAdapter()
+    {
+        var candidates = new List<LanAdapterInfo>();
+
+        foreach (NetworkInterface adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up ||
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                continue;
+
+            IPInterfaceProperties props = adapter.GetIPProperties();
+            var gateway = props.GatewayAddresses
+                .Select(g => g.Address)
+                .FirstOrDefault(a =>
+                    a.AddressFamily == AddressFamily.InterNetwork &&
+                    !IPAddress.Any.Equals(a) &&
+                    !IPAddress.IsLoopback(a));
+
+            bool hasGateway = gateway != null;
+            bool isVirtual = IsVirtualOrTunnelAdapter(adapter);
+            int priority = (isVirtual ? 100 : 0)
+                           + (hasGateway ? 0 : 20)
+                           + (adapter.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 ? 0 : 5);
+
+            foreach (UnicastIPAddressInformation ua in props.UnicastAddresses)
+            {
+                IPAddress ip = ua.Address;
+                if (ip.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ip))
+                    continue;
+
+                byte[] b = ip.GetAddressBytes();
+                // Skip APIPA (169.254.x.x) and non-private addresses when selecting LAN.
+                if (b[0] == 169 && b[1] == 254)
+                    continue;
+                if (!IsPrivateIpv4(ip.ToString()))
+                    continue;
+
+                string prefix = $"{b[0]}.{b[1]}.{b[2]}";
+                candidates.Add(new LanAdapterInfo(
+                    adapter.Name,
+                    adapter.Description,
+                    ip.ToString(),
+                    prefix,
+                    gateway?.ToString() ?? string.Empty,
+                    hasGateway,
+                    isVirtual,
+                    priority));
+            }
+        }
+
+        return candidates
+            .OrderBy(c => c.Priority)
+            .ThenBy(c => c.LocalIp.StartsWith("10.0.0.", StringComparison.Ordinal) ? 0 : 1)
+            .FirstOrDefault();
+    }
+
     public static async Task<List<DiscoveredHost>> ScanLocalArpHostsAsync(
         ISet<string> knownIps,
+        IProgress<NetworkScanProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        // Active parallel /24 ICMP sweep so the OS ARP table contains all live hosts, not just the router.
-        await SweepLocalSubnetsAsync(cancellationToken);
+        var adapter = SelectPrimaryLanAdapter();
+        string subnetLabel = adapter != null ? $"{adapter.SubnetPrefix}.1–254" : "LAN";
 
+        var liveIps = new ConcurrentDictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+
+        if (adapter != null)
+        {
+            const int totalHosts = 254;
+            int scanned = 0;
+            using var throttle = new SemaphoreSlim(32);
+
+            progress?.Report(new NetworkScanProgress(subnetLabel, 0, totalHosts, 0));
+
+            var sweepTasks = Enumerable.Range(1, totalHosts).Select(async host =>
+            {
+                string targetIp = $"{adapter.SubnetPrefix}.{host}";
+                await throttle.WaitAsync(cancellationToken);
+                try
+                {
+                    bool pingOk = false;
+                    var parsedTarget = IPAddress.Parse(targetIp);
+
+                    try
+                    {
+                        using var ping = new Ping();
+                        var reply = await ping.SendPingAsync(parsedTarget, 700);
+                        pingOk = reply.Status == IPStatus.Success &&
+                                 reply.RoundtripTime >= 0 &&
+                                 reply.Address != null &&
+                                 reply.Address.Equals(parsedTarget);
+                    }
+                    catch
+                    {
+                        // ICMP blocked or unreachable.
+                    }
+
+                    // Always probe common TCP ports in parallel so hosts with ICMP disabled are found too.
+                    var openPorts = await ProbeOpenPortsParallelAsync(targetIp, 450, cancellationToken);
+                    if (pingOk || openPorts.Count > 0)
+                        liveIps[targetIp] = openPorts;
+                }
+                catch
+                {
+                    // Ignore single host failure.
+                }
+                finally
+                {
+                    int current = Interlocked.Increment(ref scanned);
+                    progress?.Report(new NetworkScanProgress(subnetLabel, current, totalHosts, liveIps.Count));
+                    throttle.Release();
+                }
+            });
+
+            await Task.WhenAll(sweepTasks);
+        }
+
+        // Read OS ARP table AFTER active sweep so MAC addresses are populated for all alive hosts.
         var arpEntries = await ReadArpEntriesAsync(cancellationToken);
-        var candidates = arpEntries
-            .Where(kv => !knownIps.Contains(kv.Key))
-            .Where(kv => IsPrivateIpv4(kv.Key))
+
+        var allCandidateIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string ip in liveIps.Keys)
+            allCandidateIps.Add(ip);
+        foreach (string ip in arpEntries.Keys)
+            allCandidateIps.Add(ip);
+
+        var filteredIps = allCandidateIps
+            .Where(ip => !knownIps.Contains(ip))
+            .Where(IsPrivateIpv4)
             .ToList();
 
         var results = new List<DiscoveredHost>();
-        using var throttle = new SemaphoreSlim(8);
-        var tasks = candidates.Select(async entry =>
+        using var resolveThrottle = new SemaphoreSlim(12);
+        var resolveTasks = filteredIps.Select(async ip =>
         {
-            await throttle.WaitAsync(cancellationToken);
+            await resolveThrottle.WaitAsync(cancellationToken);
             try
             {
-                var openPorts = await ProbeOpenPortsAsync(entry.Key, cancellationToken);
-                if (openPorts.Count == 0 && string.IsNullOrEmpty(entry.Value))
+                string mac = arpEntries.TryGetValue(ip, out var foundMac) ? foundMac : string.Empty;
+                var openPorts = liveIps.TryGetValue(ip, out var ports)
+                    ? ports
+                    : await ProbeOpenPortsParallelAsync(ip, 400, cancellationToken);
+
+                if (openPorts.Count == 0 && string.IsNullOrEmpty(mac))
                     return null;
 
-                string hostname = await TryResolveHostnameAsync(entry.Key, cancellationToken);
+                string hostname = await TryResolveHostnameAsync(ip, cancellationToken);
                 string detectedOs = GuessOsFromPorts(openPorts, hostname);
-                string portsText = openPorts.Count > 0 ? string.Join(", ", openPorts) : "ARP";
-                return new DiscoveredHost(entry.Key, hostname, entry.Value, detectedOs, portsText);
+                string portsText = openPorts.Count > 0 ? string.Join(", ", openPorts.OrderBy(p => p)) : "ARP/ICMP";
+                return new DiscoveredHost(ip, hostname, mac, detectedOs, portsText);
             }
             catch
             {
@@ -63,67 +216,27 @@ public static partial class NetworkScannerService
             }
             finally
             {
-                throttle.Release();
+                resolveThrottle.Release();
             }
         });
 
-        foreach (var item in await Task.WhenAll(tasks))
+        foreach (var item in await Task.WhenAll(resolveTasks))
         {
             if (item != null)
                 results.Add(item);
         }
 
-        return results.OrderBy(h => h.IpAddress, StringComparer.Ordinal).ToList();
+        return results
+            .OrderBy(h => IpSortKey(h.IpAddress))
+            .ToList();
     }
 
-    private static async Task SweepLocalSubnetsAsync(CancellationToken cancellationToken)
+    private static uint IpSortKey(string ip)
     {
-        var prefixes = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(ni => ni.OperationalStatus == OperationalStatus.Up &&
-                         ni.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-            .SelectMany(ni => ni.GetIPProperties().UnicastAddresses)
-            .Select(ua => ua.Address)
-            .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork && IsPrivateIpv4(ip.ToString()))
-            .Select(ip =>
-            {
-                var bytes = ip.GetAddressBytes();
-                return $"{bytes[0]}.{bytes[1]}.{bytes[2]}";
-            })
-            .Distinct(StringComparer.Ordinal)
-            .Take(2)
-            .ToList();
-
-        if (prefixes.Count == 0)
-            return;
-
-        using var throttle = new SemaphoreSlim(32);
-        var tasks = new List<Task>();
-        foreach (string prefix in prefixes)
-        {
-            for (int host = 1; host <= 254; host++)
-            {
-                string targetIp = $"{prefix}.{host}";
-                tasks.Add(Task.Run(async () =>
-                {
-                    await throttle.WaitAsync(cancellationToken);
-                    try
-                    {
-                        using var ping = new Ping();
-                        await ping.SendPingAsync(targetIp, 300);
-                    }
-                    catch
-                    {
-                        // Host unreachable or ICMP blocked.
-                    }
-                    finally
-                    {
-                        throttle.Release();
-                    }
-                }, cancellationToken));
-            }
-        }
-
-        await Task.WhenAll(tasks);
+        if (!IPAddress.TryParse(ip, out var addr) || addr.AddressFamily != AddressFamily.InterNetwork)
+            return uint.MaxValue;
+        byte[] b = addr.GetAddressBytes();
+        return ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3];
     }
 
     private static async Task<Dictionary<string, string>> ReadArpEntriesAsync(CancellationToken cancellationToken)
@@ -164,7 +277,7 @@ public static partial class NetworkScannerService
 
                 string ip = ipMatch.Groups[1].Value;
                 string mac = MacAddressService.Normalize(macMatch.Value);
-                if (string.IsNullOrEmpty(mac) || mac == "FF:FF:FF:FF:FF:FF")
+                if (string.IsNullOrEmpty(mac) || mac == "FF:FF:FF:FF:FF:FF" || mac == "00:00:00:00:00:00")
                     continue;
 
                 entries[ip] = mac;
@@ -178,25 +291,31 @@ public static partial class NetworkScannerService
         return entries;
     }
 
-    private static async Task<List<int>> ProbeOpenPortsAsync(string ip, CancellationToken cancellationToken)
+    private static async Task<List<int>> ProbeOpenPortsParallelAsync(
+        string ip,
+        int timeoutMs,
+        CancellationToken cancellationToken)
     {
-        var open = new List<int>();
-        foreach (int port in ProbePorts)
+        var open = new ConcurrentBag<int>();
+        var portTasks = ProbePorts.Select(async port =>
         {
             using var tcp = new TcpClient();
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromMilliseconds(350));
+            cts.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
             try
             {
                 await tcp.ConnectAsync(ip, port, cts.Token);
-                open.Add(port);
+                if (tcp.Connected)
+                    open.Add(port);
             }
             catch
             {
                 // Port closed or filtered.
             }
-        }
-        return open;
+        });
+
+        await Task.WhenAll(portTasks);
+        return open.OrderBy(p => p).ToList();
     }
 
     private static async Task<string> TryResolveHostnameAsync(string ip, CancellationToken cancellationToken)
@@ -223,7 +342,7 @@ public static partial class NetworkScannerService
             return "Debian";
         if (lower.Contains("ubuntu"))
             return "Ubuntu";
-        if (lower.Contains("win"))
+        if (lower.Contains("win") || openPorts.Contains(3389) || openPorts.Contains(445))
             return "Windows";
         if (openPorts.Contains(22))
             return "Linux";

@@ -15,12 +15,12 @@
         <SolidColorBrush x:Key="BgCard" Color="#111318"/>
         <SolidColorBrush x:Key="BgInput" Color="#0A0B0E"/>
         <SolidColorBrush x:Key="BgConsole" Color="#07080A"/>
-        <SolidColorBrush x:Key="BorderSubtle" Color="#283040"/>
+        <SolidColorBrush x:Key="BorderSubtle" Color="#222938"/>
         <SolidColorBrush x:Key="TextPrimary" Color="#F1F5F9"/>
         <SolidColorBrush x:Key="TextSecondary" Color="#94A3B8"/>
         <SolidColorBrush x:Key="TextMuted" Color="#64748B"/>
         <SolidColorBrush x:Key="AccentPrimary" Color="#3898B8"/>
-        <SolidColorBrush x:Key="AccentHover" Color="#2D7E9A"/>
+        <SolidColorBrush x:Key="AccentHover" Color="#2C7A94"/>
         <SolidColorBrush x:Key="AccentSoft" Color="#283898B8"/>
         <SolidColorBrush x:Key="StatusOnline" Color="#22C55E"/>
         <SolidColorBrush x:Key="StatusOffline" Color="#EF4444"/>
@@ -44,20 +44,25 @@
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
+                <Trigger Property="Appearance" Value="Primary">
+                    <Setter Property="Background" Value="#3898B8"/>
+                    <Setter Property="BorderBrush" Value="#3898B8"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="MouseOverBackground" Value="#2C7A94"/>
+                    <Setter Property="MouseOverBorderBrush" Value="#2C7A94"/>
+                    <Setter Property="PressedBackground" Value="#24667C"/>
+                    <Setter Property="PressedBorderBrush" Value="#24667C"/>
+                </Trigger>
                 <EventTrigger RoutedEvent="MouseEnter">
                     <BeginStoryboard>
                         <Storyboard>
-                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1.015" Duration="0:0:0.12"/>
-                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1.015" Duration="0:0:0.12"/>
-                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.94" Duration="0:0:0.12"/>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.92" Duration="0:0:0.12"/>
                         </Storyboard>
                     </BeginStoryboard>
                 </EventTrigger>
                 <EventTrigger RoutedEvent="MouseLeave">
                     <BeginStoryboard>
                         <Storyboard>
-                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.12"/>
-                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.12"/>
                             <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
                         </Storyboard>
                     </BeginStoryboard>
@@ -156,7 +161,7 @@
                                 <ColumnDefinition Width="6"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <ui:Button x:Name="BtnSidebarRefresh" Grid.Column="0" Content="Odśwież teraz" Appearance="Secondary" HorizontalAlignment="Stretch" Height="36" Click="BtnRefreshStatuses_Click"/>
+                            <ui:Button x:Name="BtnSidebarRefresh" Grid.Column="0" Content="Odśwież teraz" Appearance="Secondary" HorizontalAlignment="Stretch" MinWidth="0" Padding="8,0" FontSize="12" Height="36" Click="BtnRefreshStatuses_Click"/>
                             <ui:Button x:Name="BtnToggleTheme" Grid.Column="2" ToolTip="Przełącz motyw (Dark / Light Slate)" Appearance="Secondary" Width="36" Height="36" Padding="0" Click="BtnToggleTheme_Click">
                                 <ui:Button.Icon>
                                     <ui:SymbolIcon Symbol="WeatherMoon24"/>
@@ -207,7 +212,7 @@
                                 <ui:Button Content="+ Dodaj Serwer" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Margin="0,0,8,8" Click="BtnAddServer_Click" Padding="16,8"/>
                                 <ui:Button Content="Odśwież teraz" Appearance="Secondary" Margin="0,0,12,8" Click="BtnRefreshStatuses_Click" Padding="12,8"/>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
-                                    <ProgressBar x:Name="RefreshProgress" Width="64" Height="5" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,8,0"/>
+                                    <ProgressBar x:Name="RefreshProgress" Width="120" Height="6" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,8,0"/>
                                     <TextBlock x:Name="TxtRefreshStatus" Text="Gotowy" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
                                     <TextBlock Text=" • auto: " Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="TxtRefreshCountdown" Text="wyłączone" Foreground="{DynamicResource AccentPrimary}" FontSize="11" VerticalAlignment="Center"/>
@@ -251,7 +256,7 @@
                                                     <EventTrigger RoutedEvent="MouseLeave">
                                                         <BeginStoryboard>
                                                             <Storyboard>
-                                                                <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#283040" Duration="0:0:0.16"/>
+                                                                <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#222938" Duration="0:0:0.16"/>
                                                                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.16"/>
                                                                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.16"/>
                                                             </Storyboard>
@@ -321,17 +326,22 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="0,0,0,15">
-                        <ui:Button Content="← Powrót do listy" Appearance="Secondary" Click="BtnBackToDashboard_Click" Margin="0,0,15,0" VerticalAlignment="Center"/>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ui:Button Content="Obudź (WoL)" Appearance="Secondary" Click="BtnWakeSelectedServer_Click" Margin="0,0,8,0" Padding="14,7"/>
-                            <ui:Button Content="Edytuj serwer" Appearance="Secondary" Click="BtnEditServer_Click" Padding="14,7"/>
+                    <Grid Grid.Row="0" Margin="0,0,0,15">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ui:Button Grid.Column="0" Content="← Powrót do listy" Appearance="Secondary" Click="BtnBackToDashboard_Click" Margin="0,0,16,0" Padding="12,7" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock x:Name="TxtSelectedServerName" Text="Proxmox VE" Foreground="{DynamicResource TextPrimary}" FontSize="22" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TxtSelectedServerIp" Text="IP: -" Foreground="{DynamicResource AccentPrimary}" FontSize="13" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtSelectedServerName" Text="Proxmox VE" Foreground="{DynamicResource TextPrimary}" FontSize="22" FontWeight="Bold"/>
-                            <TextBlock x:Name="TxtSelectedServerIp" Text="IP: -" Foreground="{DynamicResource AccentPrimary}" FontSize="13"/>
-                        </StackPanel>
-                    </DockPanel>
+                        <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                            <ui:Button Content="Obudź (WoL)" Appearance="Secondary" Click="BtnWakeSelectedServer_Click" Margin="0,2,8,2" Padding="14,7"/>
+                            <ui:Button Content="Edytuj serwer" Appearance="Secondary" Click="BtnEditServer_Click" Margin="0,2,0,2" Padding="14,7"/>
+                        </WrapPanel>
+                    </Grid>
 
                     <Border Grid.Row="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,15">
                         <WrapPanel Orientation="Horizontal">
@@ -352,13 +362,20 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                    <TextBlock Text="TERMINAL SSH LIVE" Foreground="{DynamicResource AccentPrimary}" FontSize="12" FontWeight="Bold"/>
-                                    <TextBlock x:Name="TxtTerminalStatus" Text=" [Rozłączony]" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="10,0,0,0"/>
+                            <Grid Grid.Row="0" Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="TERMINAL SSH LIVE" Foreground="{DynamicResource AccentPrimary}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtTerminalStatus" Text=" [Rozłączony]" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <ui:Button Content="Połącz SSH" HorizontalAlignment="Right" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnConnectSsh_Click" Padding="14,5"/>
-                            </DockPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <ui:Button x:Name="BtnOpenExternalTerminal" Content="Otwórz w Windows Terminal" Appearance="Secondary" Click="BtnOpenExternalTerminal_Click" Padding="12,5" Margin="0,2,8,2" ToolTip="Uruchom prawdziwe ssh user@ip w zewnętrznym oknie (obsługa nano, vim, htop, kolorów i Ctrl+C)"/>
+                                    <ui:Button x:Name="BtnConnectSsh" Content="Połącz SSH" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnConnectSsh_Click" Padding="14,5" Margin="0,2,0,2"/>
+                                </WrapPanel>
+                            </Grid>
 
                             <TextBox x:Name="TxtTerminalOutput" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" HorizontalScrollBarVisibility="Disabled" Background="Transparent" Foreground="{DynamicResource AccentPrimary}" FontFamily="Consolas" FontSize="13" BorderThickness="0" Text="[Kliknij 'Połącz SSH' lub wybierz narzędzie powyżej]&#10;" VerticalScrollBarVisibility="Auto"/>
 
@@ -368,7 +385,7 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="root@node:~# " Foreground="{DynamicResource AccentPrimary}" FontFamily="Consolas" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBox x:Name="TxtCommandInput" Grid.Column="1" Background="{DynamicResource BgCard}" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" Padding="8,6" KeyDown="TxtCommandInput_KeyDown"/>
+                                <TextBox x:Name="TxtCommandInput" Grid.Column="1" Background="{DynamicResource BgCard}" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" Padding="8,6" PreviewKeyDown="TxtCommandInput_PreviewKeyDown"/>
                             </Grid>
 
                         </Grid>
@@ -395,40 +412,31 @@
 
                     <Border Grid.Row="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="15" Margin="0,0,0,15">
                         <StackPanel>
-                            <Grid Margin="0,0,0,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="100"/>
-                                    <ColumnDefinition Width="180"/>
-                                    <ColumnDefinition Width="20"/>
-                                    <ColumnDefinition Width="60"/>
-                                    <ColumnDefinition Width="220"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-
-                                <TextBlock Text="Podsieć LAN:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12"/>
-                                <TextBox x:Name="TxtScanSubnet" Grid.Column="1" Text="" ToolTip="Format: adres sieci/prefiks" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" Padding="8,6" VerticalAlignment="Center"/>
-
-                                <TextBlock Text="Porty:" Grid.Column="3" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12"/>
-                                <TextBox x:Name="TxtScanPorts" Grid.Column="4" Text="22, 80, 443, 8006, 3389" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" Padding="8,6" VerticalAlignment="Center"/>
-
-                                <StackPanel Grid.Column="5" Margin="15,0,15,0" VerticalAlignment="Center">
+                            <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,14,8" VerticalAlignment="Center">
+                                    <TextBlock Text="Podsieć LAN:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="TxtScanSubnet" Width="170" Text="" ToolTip="Format: adres sieci/prefiks" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" Padding="8,6" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,14,8" VerticalAlignment="Center">
+                                    <TextBlock Text="Porty:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="TxtScanPorts" Width="210" Text="22, 80, 443, 8006, 3389" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" Padding="8,6" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,8" VerticalAlignment="Center">
                                     <TextBlock x:Name="TxtDetectedNetwork" Text="Wykrywanie aktywnej sieci..." Foreground="{DynamicResource AccentPrimary}" FontSize="11"/>
                                     <TextBlock Text="Skanuj tylko sieć lokalną, do której jesteś podłączony" Foreground="{DynamicResource TextMuted}" FontSize="10"/>
                                 </StackPanel>
-
-                                <ui:Button x:Name="BtnStartNetworkScan" Content="Skanuj Podsieć" Grid.Column="6" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnStartNetworkScan_Click" Padding="16,6"/>
-                            </Grid>
+                                <ui:Button x:Name="BtnStartNetworkScan" Content="Skanuj Podsieć" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnStartNetworkScan_Click" Padding="16,6" Margin="0,0,0,8"/>
+                            </WrapPanel>
 
                             <Border Height="1" Background="{DynamicResource BorderSubtle}" Margin="0,0,0,12"/>
 
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Testy hosta:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12" Margin="0,0,12,0"/>
-                                <ui:Button Content="Multi-Ping (10x)" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolMultiPing_Click"/>
-                                <ui:Button Content="Skan Portów TCP" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolTcpPortScan_Click"/>
-                                <ui:Button Content="DNS Lookup" Margin="0,0,8,0" Padding="12,5" Appearance="Secondary" Click="BtnToolDnsLookup_Click"/>
-                                <ui:Button Content="Wyczyść Wyniki" Margin="25,0,0,0" Padding="12,5" Appearance="Secondary" Click="BtnClearToolOutput_Click"/>
-                            </StackPanel>
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Testy hosta:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="12" Margin="0,2,12,2"/>
+                                <ui:Button Content="Multi-Ping (10x)" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolMultiPing_Click"/>
+                                <ui:Button Content="Skan Portów TCP" Margin="0,2,8,2" Padding="12,5" Appearance="Secondary" Click="BtnToolTcpPortScan_Click"/>
+                                <ui:Button Content="DNS Lookup" Margin="0,2,12,2" Padding="12,5" Appearance="Secondary" Click="BtnToolDnsLookup_Click"/>
+                                <ui:Button Content="Wyczyść Wyniki" Margin="0,2,0,2" Padding="12,5" Appearance="Secondary" Click="BtnClearToolOutput_Click"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
 
@@ -459,7 +467,7 @@
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,15">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Left">
+                                <StackPanel DockPanel.Dock="Left" Margin="0,0,16,0">
                                     <TextBlock Text="/// ORBIT CONTROL" Foreground="{DynamicResource AccentPrimary}" FontSize="13" FontWeight="Bold"/>
                                     <TextBlock Text="Docker i kontenery" Foreground="{DynamicResource TextPrimary}" FontSize="24" FontWeight="Black"/>
                                     <TextBlock Text="Zdalne zarządzanie przez Orbit API" Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
@@ -469,7 +477,7 @@
                                         <ProgressBar x:Name="OrbitRefreshProgress" Width="70" Height="5" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,10,0" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="TxtOrbitStatus" Text="Niepołączono" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,15,0"/>
                                         <ui:Button Content="Panel web ↗" Appearance="Secondary" Click="OrbitOpenWeb_Click" Padding="12,7" Margin="0,0,8,0"/>
-                                        <ui:Button Content="Połącz i odśwież" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnOrbitConnect_Click" Padding="14,8"/>
+                                        <ui:Button Content="Połącz i odśwież" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnOrbitConnect_Click" Padding="14,8"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                         <TextBox x:Name="TxtServiceSearch" Width="220" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}" Padding="9,6" Margin="0,0,8,0" TextChanged="TxtServiceSearch_TextChanged"/>
@@ -498,7 +506,7 @@
                                                                 <EventTrigger RoutedEvent="MouseEnter">
                                                                     <BeginStoryboard>
                                                                         <Storyboard>
-                                                                            <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#38BDF8" Duration="0:0:0.16"/>
+                                                                            <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#3898B8" Duration="0:0:0.16"/>
                                                                             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="-2" Duration="0:0:0.16"/>
                                                                         </Storyboard>
                                                                     </BeginStoryboard>
@@ -506,7 +514,7 @@
                                                                 <EventTrigger RoutedEvent="MouseLeave">
                                                                     <BeginStoryboard>
                                                                         <Storyboard>
-                                                                            <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#334155" Duration="0:0:0.16"/>
+                                                                            <ColorAnimation Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#222938" Duration="0:0:0.16"/>
                                                                             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.16"/>
                                                                         </Storyboard>
                                                                     </BeginStoryboard>
@@ -549,7 +557,7 @@
                                         </Border>
                                         <TextBlock x:Name="TxtDockerEmptyTitle" Text="Brak połączenia z Orbit API" Foreground="{DynamicResource TextPrimary}" FontSize="18" FontWeight="Bold" TextAlignment="Center" Margin="0,0,0,8"/>
                                         <TextBlock x:Name="TxtDockerEmptySubtitle" Text="Skonfiguruj adres Orbit API, email i hasło w Ustawieniach lub kliknij poniżej, aby połączyć się i zarządzać kontenerami Docker." Foreground="{DynamicResource TextSecondary}" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,20"/>
-                                        <ui:Button x:Name="BtnDockerEmptyAction" Content="Połącz / Skonfiguruj" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Center" Padding="18,9" Click="BtnDockerEmptyConfigure_Click"/>
+                                        <ui:Button x:Name="BtnDockerEmptyAction" Content="Połącz / Skonfiguruj" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Center" Padding="18,9" Click="BtnDockerEmptyConfigure_Click"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -567,7 +575,7 @@
 
                     <Border Grid.Row="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,15">
                         <DockPanel>
-                            <StackPanel DockPanel.Dock="Left">
+                            <StackPanel DockPanel.Dock="Left" Margin="0,0,16,0">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="/// " Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="Bold"/>
                                     <TextBlock Text="SZCZEGÓŁOWY RAPORT DIAGNOSTYCZNY (AIDA STYLE)" Foreground="{DynamicResource AccentPrimary}" FontSize="13" FontWeight="Bold"/>
@@ -575,7 +583,7 @@
                                 <TextBlock Text="Pełna inwentaryzacja podzespołów przez WMI z numeracją Lp." Foreground="{DynamicResource TextPrimary}" FontSize="22" FontWeight="Bold" Margin="0,4,0,0"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <ui:Button x:Name="BtnRunSystemDiagnostics" Content="Skanuj Komputer" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnRunSystemDiagnostics_Click" Margin="0,0,10,0" Padding="16,8"/>
+                                <ui:Button x:Name="BtnRunSystemDiagnostics" Content="Skanuj Komputer" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnRunSystemDiagnostics_Click" Margin="0,0,10,0" Padding="16,8"/>
                                 <ui:Button Content="Kopiuj do Schowka" Appearance="Secondary" Click="BtnCopyDiagnostics_Click" Padding="16,8"/>
                             </StackPanel>
                         </DockPanel>
@@ -649,7 +657,7 @@
                                     <TextBlock x:Name="TxtQrFingerprint" Text="Fingerprint certyfikatu pojawi się tutaj" Foreground="{DynamicResource TextMuted}" FontSize="9" FontFamily="Consolas" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,14"/>
 
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                        <ui:Button Content="Nowy kod QR" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnGenerateQr_Click" Margin="0,0,10,0" Padding="14,8"/>
+                                        <ui:Button Content="Nowy kod QR" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnGenerateQr_Click" Margin="0,0,10,0" Padding="14,8"/>
                                         <ui:Button Content="Kopiuj payload JSON" Appearance="Secondary" Click="BtnCopyQrToken_Click" Padding="14,8"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -757,15 +765,15 @@
                                     </Grid>
                                     <TextBlock Text="Certyfikat jest weryfikowany razem z nazwą hosta; jego wybór nie wyłącza sprawdzania TLS." Foreground="{DynamicResource TextMuted}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,12"/>
                                     
-                                    <ui:Button Content="Zapisz Ustawienia" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Stretch" Padding="0,10" Click="BtnSaveSettings_Click" Margin="0,0,0,10"/>
+                                    <ui:Button Content="Zapisz Ustawienia" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Stretch" Padding="0,10" Click="BtnSaveSettings_Click" Margin="0,0,0,10"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="10"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <ui:Button Content="Eksport JSON" Grid.Column="0" Appearance="Secondary" Click="BtnExportConfiguration_Click" Padding="0,8"/>
-                                        <ui:Button Content="Import JSON" Grid.Column="2" Appearance="Secondary" Click="BtnImportConfiguration_Click" Padding="0,8"/>
+                                        <ui:Button Content="Eksport JSON" Grid.Column="0" Appearance="Secondary" HorizontalAlignment="Stretch" Click="BtnExportConfiguration_Click" Padding="0,8"/>
+                                        <ui:Button Content="Import JSON" Grid.Column="2" Appearance="Secondary" HorizontalAlignment="Stretch" Click="BtnImportConfiguration_Click" Padding="0,8"/>
                                     </Grid>
                                     <TextBlock Text="Eksport zawiera hosty i ustawienia, ale nigdy hasła ani tokeny." Foreground="{DynamicResource TextMuted}" FontSize="10" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                 </StackPanel>
@@ -780,14 +788,26 @@
                                             <ui:Button Content="Wyczyść" Appearance="Secondary" Click="BtnClearEventLog_Click" Padding="10,5"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <ListBox x:Name="EventLogControl" Height="420" Background="{DynamicResource BgConsole}" BorderBrush="{DynamicResource BorderSubtle}" Foreground="{DynamicResource TextSecondary}">
+                                    <ListBox x:Name="EventLogControl" Height="420" Padding="8,10" VerticalContentAlignment="Top" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" Background="{DynamicResource BgConsole}" BorderBrush="{DynamicResource BorderSubtle}" Foreground="{DynamicResource TextSecondary}">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                <Setter Property="Padding" Value="4,3"/>
+                                                <Setter Property="Margin" Value="0,1"/>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
-                                                <DockPanel Margin="0,2">
-                                                    <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" Margin="0,0,8,0"/>
-                                                    <TextBlock Text="{Binding Level}" Foreground="{DynamicResource AccentPrimary}" FontFamily="Consolas" Width="48"/>
-                                                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontFamily="Consolas"/>
-                                                </DockPanel>
+                                                <Grid Margin="0,1">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="52"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding TimeText}" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Top"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Level}" Foreground="{DynamicResource AccentPrimary}" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Top"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Top"/>
+                                                </Grid>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
                                     </ListBox>
@@ -799,30 +819,87 @@
 
                 <!-- WIDOK 7: KONTAKT -->
                 <Grid x:Name="ViewContact" Visibility="Collapsed">
-                    <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Padding="30" HorizontalAlignment="Left" Width="600">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,20">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                <TextBlock Text="/// " Foreground="{DynamicResource AccentPrimary}" FontSize="16" FontWeight="Bold"/>
-                                <TextBlock Text="KONTAKT &amp; DEVLABSTUDY" Foreground="{DynamicResource TextPrimary}" FontSize="18" FontWeight="Bold"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="/// " Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="Bold"/>
+                                <TextBlock Text="KONTAKT &amp; EKOSYSTEM DEVLABSTUDY" Foreground="{DynamicResource AccentPrimary}" FontSize="13" FontWeight="Bold"/>
                             </StackPanel>
-
-                            <TextBlock Text="Kliknij w adres e-mail, aby otworzyć domyślny klient poczty:" Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,20"/>
-
-                            <StackPanel Margin="0,0,0,25">
-                                <TextBlock Text="Główny kontakt:" Foreground="{DynamicResource TextSecondary}" FontSize="11"/>
-                                <TextBox Text="devlabstudy@devlabstudy.ovh" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="SemiBold" Cursor="Hand" PreviewMouseDown="Email_Click" Margin="0,0,0,10"/>
-
-                                <TextBlock Text="Wsparcie techniczne:" Foreground="{DynamicResource TextSecondary}" FontSize="11"/>
-                                <TextBox Text="support@devlabstudy.ovh" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="SemiBold" Cursor="Hand" PreviewMouseDown="Email_Click" Margin="0,0,0,10"/>
-
-                                <TextBlock Text="Społeczność &amp; Widzowie:" Foreground="{DynamicResource TextSecondary}" FontSize="11"/>
-                                <TextBox Text="widzowie@devlabstudy.ovh" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="SemiBold" Cursor="Hand" PreviewMouseDown="Email_Click"/>
-                            </StackPanel>
-
-                            <Border Height="1" Background="{DynamicResource BorderSubtle}" Margin="0,0,0,20"/>
-                            <ui:Button Content="Przejdź na devlabstudy.ovh ↗" Appearance="Primary" Background="{DynamicResource AccentHover}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Stretch" Click="OpenDevLabWeb_Click" Padding="0,12"/>
+                            <TextBlock Text="Kanały kontaktu oraz projekty ekosystemu DevLabStudy" Foreground="{DynamicResource TextPrimary}" FontSize="22" FontWeight="Bold" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <Grid MaxWidth="1040" HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Lewa kolumna: Karty kontaktowe -->
+                            <StackPanel Grid.Column="0">
+                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="18" Margin="0,0,0,12">
+                                    <DockPanel>
+                                        <ui:Button DockPanel.Dock="Right" Content="Kopiuj" Appearance="Secondary" Padding="12,6" VerticalAlignment="Center" Tag="devlabstudy@devlabstudy.ovh" Click="BtnCopyContactEmail_Click"/>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock Text="Główny kontakt" Foreground="{DynamicResource TextSecondary}" FontSize="11" FontWeight="SemiBold"/>
+                                            <TextBox Text="devlabstudy@devlabstudy.ovh" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="SemiBold" Cursor="Hand" Padding="0" Margin="0,4,0,0" PreviewMouseDown="Email_Click"/>
+                                            <TextBlock Text="Współpraca, zapytania ogólne i projektowe" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+
+                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="18" Margin="0,0,0,12">
+                                    <DockPanel>
+                                        <ui:Button DockPanel.Dock="Right" Content="Kopiuj" Appearance="Secondary" Padding="12,6" VerticalAlignment="Center" Tag="support@devlabstudy.ovh" Click="BtnCopyContactEmail_Click"/>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock Text="Wsparcie techniczne" Foreground="{DynamicResource TextSecondary}" FontSize="11" FontWeight="SemiBold"/>
+                                            <TextBox Text="support@devlabstudy.ovh" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="SemiBold" Cursor="Hand" Padding="0" Margin="0,4,0,0" PreviewMouseDown="Email_Click"/>
+                                            <TextBlock Text="Pomoc przy konfiguracji, błędach i integracjach" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+
+                                <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="18">
+                                    <DockPanel>
+                                        <ui:Button DockPanel.Dock="Right" Content="Kopiuj" Appearance="Secondary" Padding="12,6" VerticalAlignment="Center" Tag="widzowie@devlabstudy.ovh" Click="BtnCopyContactEmail_Click"/>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock Text="Społeczność &amp; Widzowie" Foreground="{DynamicResource TextSecondary}" FontSize="11" FontWeight="SemiBold"/>
+                                            <TextBox Text="widzowie@devlabstudy.ovh" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="SemiBold" Cursor="Hand" Padding="0" Margin="0,4,0,0" PreviewMouseDown="Email_Click"/>
+                                            <TextBlock Text="Sugestie funkcji, feedback i pomysły od społeczności" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Prawa kolumna: Ekosystem DevLabStudy -->
+                            <Border Grid.Column="2" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="20" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,14">
+                                        <TextBlock Text="Ekosystem DevLabStudy" Foreground="{DynamicResource TextPrimary}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Right">
+                                            <TextBlock x:Name="TxtContactAppVersion" Text="v1.6.1" Foreground="{DynamicResource TextPrimary}" FontSize="11" FontWeight="Bold"/>
+                                        </Border>
+                                    </DockPanel>
+
+                                    <TextBlock Text="Homelab Control Center jest częścią otwartego zestawu narzędzi dla laboratoriów domowych i administracji siecią." Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                                    <ui:Button Content="devlabstudy.ovh — strona główna ↗" Appearance="Secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10" Margin="0,0,0,8" Tag="https://devlabstudy.ovh" Click="OpenExternalLink_Click"/>
+                                    <ui:Button Content="networks.devlabstudy.ovh — narzędzia sieciowe ↗" Appearance="Secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10" Margin="0,0,0,8" Tag="https://networks.devlabstudy.ovh" Click="OpenExternalLink_Click"/>
+                                    <ui:Button Content="devlabos.devlabstudy.ovh — DevLabOS ↗" Appearance="Secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10" Margin="0,0,0,8" Tag="https://devlabos.devlabstudy.ovh" Click="OpenExternalLink_Click"/>
+                                    <ui:Button Content="dinstall.devlabstudy.ovh — instalatory ↗" Appearance="Secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10" Margin="0,0,0,8" Tag="https://dinstall.devlabstudy.ovh" Click="OpenExternalLink_Click"/>
+                                    <Border Height="1" Background="{DynamicResource BorderSubtle}" Margin="0,8,0,12"/>
+                                    <ui:Button Content="Repozytorium GitHub (HomelabControlCenter) ↗" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" HorizontalAlignment="Stretch" Padding="14,10" Tag="https://github.com/DevLabStudy/HomelabControlCenter" Click="OpenExternalLink_Click"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </ScrollViewer>
                 </Grid>
 
             </Grid>

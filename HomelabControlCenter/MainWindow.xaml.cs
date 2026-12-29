@@ -12,6 +12,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -62,11 +63,22 @@ namespace HomelabControlCenter
         private bool _isRefreshing;
         private bool _exitRequested;
         private string _currentPairingJson = string.Empty;
+        private readonly List<string> _commandHistory = new();
+        private int _historyIndex = -1;
+        private CancellationTokenSource? _activeCommandCts;
+        private SshCommand? _activeSshCommand;
+        private static readonly HashSet<string> InteractiveFullScreenCommands = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "nano", "vi", "vim", "nvim", "htop", "top", "less", "more", "man", "mc", "tmux", "screen", "btop"
+        };
+        private static readonly Regex AnsiEscapeRegex = new(
+            @"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]",
+            RegexOptions.Compiled);
 
         public MainWindow()
         {
             InitializeComponent();
-            ApplicationThemeManager.Apply(ApplicationTheme.Dark);
+            ApplyPalette(false);
 
             Servers = new ObservableCollection<ServerNode>();
             _serversView = CollectionViewSource.GetDefaultView(Servers);
@@ -91,8 +103,11 @@ namespace HomelabControlCenter
             _refreshTimer.Tick += RefreshTimer_Tick;
             Closing += MainWindow_Closing;
             Closed += MainWindow_Closed;
-            TxtPoweredByOrbit.Text =
-                $"Powered by Orbit • v{GitHubUpdateService.CurrentVersion.Major}.{GitHubUpdateService.CurrentVersion.Minor}.{GitHubUpdateService.CurrentVersion.Build}";
+            string versionText =
+                $"{GitHubUpdateService.CurrentVersion.Major}.{GitHubUpdateService.CurrentVersion.Minor}.{GitHubUpdateService.CurrentVersion.Build}";
+            TxtPoweredByOrbit.Text = $"Powered by Orbit • v{versionText}";
+            if (TxtContactAppVersion != null)
+                TxtContactAppVersion.Text = $"v{versionText}";
         }
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -166,7 +181,7 @@ namespace HomelabControlCenter
             double maxToastHeight = Math.Max(140, workHeight * 0.35);
 
             var accent = new SolidColorBrush(
-                (Color)ColorConverter.ConvertFromString(isError ? "#FF5A67" : "#FF5500"));
+                (Color)ColorConverter.ConvertFromString(isError ? "#EF4444" : "#3898B8"));
             var toast = new Border
             {
                 MinWidth = 240,
@@ -176,7 +191,7 @@ namespace HomelabControlCenter
                 Margin = new Thickness(0, 8, 0, 0),
                 Padding = new Thickness(16),
                 CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#121B29")),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#111318")),
                 BorderBrush = accent,
                 BorderThickness = new Thickness(1),
                 RenderTransform = new TranslateTransform(32, 0),
@@ -196,7 +211,7 @@ namespace HomelabControlCenter
                         {
                             Text = message,
                             Foreground = new SolidColorBrush(
-                                (Color)ColorConverter.ConvertFromString("#A7B1C2")),
+                                (Color)ColorConverter.ConvertFromString("#94A3B8")),
                             FontSize = 12,
                             TextWrapping = TextWrapping.Wrap,
                             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -266,6 +281,24 @@ namespace HomelabControlCenter
             return matchesText && matchesStatus;
         }
 
+        private static async Task<IPAddress?> ResolveTargetIpAsync(string hostOrIp)
+        {
+            if (IPAddress.TryParse(hostOrIp, out var parsed))
+                return parsed.IsIPv4MappedToIPv6 ? parsed.MapToIPv4() : parsed;
+
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(hostOrIp);
+                var ipv4 = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+                var chosen = ipv4 ?? addresses.FirstOrDefault();
+                return chosen?.IsIPv4MappedToIPv6 == true ? chosen.MapToIPv4() : chosen;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private async Task RefreshStatusesAsync()
         {
             if (!await _refreshLock.WaitAsync(0))
@@ -273,46 +306,88 @@ namespace HomelabControlCenter
             try
             {
                 _isRefreshing = true;
+                RefreshProgress.IsIndeterminate = true;
                 RefreshProgress.Visibility = Visibility.Visible;
                 TxtRefreshStatus.Text = "Odświeżanie...";
                 var failures = new List<string>();
+                var hostLogs = new List<(string Level, string Message)>();
+                var onlineBrush = (Brush)FindResource("StatusOnline");
+                var offlineBrush = (Brush)FindResource("StatusOffline");
+                var checkingBrush = (Brush)FindResource("TextMuted");
+
                 await Task.WhenAll(Servers.Select(async server =>
                 {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        server.IsOnline = false;
+                        server.LatencyMs = null;
+                        server.StatusColor = checkingBrush;
+                        server.StatusText = "Sprawdzanie...";
+                    });
+
                     try
                     {
                         bool online = false;
                         long? latencyMs = null;
+                        var details = new List<string>();
 
-                        using (var ping = new Ping())
+                        string host = server.IpAddress.Trim();
+                        IPAddress? targetIp = await ResolveTargetIpAsync(host);
+
+                        if (targetIp == null)
                         {
-                            var reply = await ping.SendPingAsync(server.IpAddress, 1200);
+                            details.Add("ping=DnsFailed");
+                        }
+                        else
+                        {
+                            using var ping = new Ping();
+                            var reply = await ping.SendPingAsync(targetIp, 1200);
+                            IPAddress? replyIp = reply.Address?.IsIPv4MappedToIPv6 == true
+                                ? reply.Address.MapToIPv4()
+                                : reply.Address;
+
                             if (reply.Status == IPStatus.Success &&
-                                reply.Address != null &&
-                                !IPAddress.Any.Equals(reply.Address))
+                                reply.RoundtripTime >= 0 &&
+                                replyIp != null &&
+                                replyIp.Equals(targetIp))
                             {
                                 online = true;
                                 latencyMs = reply.RoundtripTime;
+                                details.Add($"ping={latencyMs}ms");
+                            }
+                            else if (reply.Status == IPStatus.Success && replyIp != null && !replyIp.Equals(targetIp))
+                            {
+                                details.Add($"ping=AddressMismatch({replyIp})");
+                            }
+                            else
+                            {
+                                details.Add($"ping={reply.Status}");
                             }
                         }
 
-                        if (!online)
+                        if (!online && targetIp != null)
                         {
                             foreach (int port in new[] { 22, 8006 })
                             {
                                 using var tcp = new TcpClient();
-                                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-                                var sw = System.Diagnostics.Stopwatch.StartNew();
+                                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+                                var sw = Stopwatch.StartNew();
                                 try
                                 {
-                                    await tcp.ConnectAsync(server.IpAddress, port, cts.Token);
+                                    await tcp.ConnectAsync(targetIp, port, cts.Token);
                                     sw.Stop();
-                                    online = true;
-                                    latencyMs = sw.ElapsedMilliseconds;
-                                    break;
+                                    if (tcp.Connected)
+                                    {
+                                        online = true;
+                                        latencyMs = sw.ElapsedMilliseconds;
+                                        details.Add($"tcp{port}=open({latencyMs}ms)");
+                                        break;
+                                    }
+                                    details.Add($"tcp{port}=closed");
                                 }
                                 catch
                                 {
-                                    // Port unavailable.
+                                    details.Add($"tcp{port}=closed");
                                 }
                             }
                         }
@@ -321,9 +396,13 @@ namespace HomelabControlCenter
                         {
                             server.IsOnline = online;
                             server.LatencyMs = online ? latencyMs : null;
-                            server.StatusColor = online ? Brushes.LimeGreen : Brushes.OrangeRed;
+                            server.StatusColor = online ? onlineBrush : offlineBrush;
                             server.StatusText = online ? "Online" : "Offline";
                         });
+
+                        string stateText = online ? "ONLINE" : "OFFLINE";
+                        lock (hostLogs)
+                            hostLogs.Add((online ? "INFO" : "WARN", $"{server.Name} ({server.IpAddress}): {stateText} ({string.Join(", ", details)})"));
                     }
                     catch (Exception ex)
                     {
@@ -331,15 +410,17 @@ namespace HomelabControlCenter
                         {
                             server.IsOnline = false;
                             server.LatencyMs = null;
-                            server.StatusColor = Brushes.OrangeRed;
+                            server.StatusColor = offlineBrush;
                             server.StatusText = "Offline";
                         });
                         lock (failures)
-                            failures.Add($"{server.Name}: {ex.Message}");
+                            failures.Add($"{server.Name} ({server.IpAddress}): OFFLINE (error={ex.Message})");
                     }
                 }));
 
                 _serversView?.Refresh();
+                foreach (var entry in hostLogs.OrderBy(x => x.Message, StringComparer.OrdinalIgnoreCase))
+                    LogEvent(entry.Level, entry.Message);
                 foreach (string failure in failures)
                     LogEvent("ERROR", $"Ping {failure}");
                 TxtRefreshStatus.Text = $"Zaktualizowano {DateTime.Now:HH:mm:ss}";
@@ -867,19 +948,21 @@ namespace HomelabControlCenter
 
         private void ApplyPalette(bool isLight)
         {
-            ApplicationThemeManager.Apply(isLight ? ApplicationTheme.Light : ApplicationTheme.Dark);
-            SetBrush("BgWindow", isLight ? "#F1F5F9" : "#0F172A");
-            SetBrush("BgSidebar", isLight ? "#FFFFFF" : "#1E293B");
-            SetBrush("BgCard", isLight ? "#FFFFFF" : "#1E293B");
-            SetBrush("BgInput", isLight ? "#F8FAFC" : "#0F172A");
-            SetBrush("BgConsole", isLight ? "#F1F5F9" : "#0B1120");
-            SetBrush("BorderSubtle", isLight ? "#CBD5E1" : "#334155");
+            var theme = isLight ? ApplicationTheme.Light : ApplicationTheme.Dark;
+            ApplicationThemeManager.Apply(theme);
+            ApplicationAccentColorManager.Apply(Color.FromRgb(0x38, 0x98, 0xB8), theme);
+            SetBrush("BgWindow", isLight ? "#F1F5F9" : "#0A0B0E");
+            SetBrush("BgSidebar", isLight ? "#FFFFFF" : "#111318");
+            SetBrush("BgCard", isLight ? "#FFFFFF" : "#111318");
+            SetBrush("BgInput", isLight ? "#F8FAFC" : "#0A0B0E");
+            SetBrush("BgConsole", isLight ? "#F1F5F9" : "#07080A");
+            SetBrush("BorderSubtle", isLight ? "#CBD5E1" : "#222938");
             SetBrush("TextPrimary", isLight ? "#0F172A" : "#F1F5F9");
             SetBrush("TextSecondary", isLight ? "#475569" : "#94A3B8");
             SetBrush("TextMuted", isLight ? "#64748B" : "#64748B");
-            SetBrush("AccentPrimary", isLight ? "#0284C7" : "#38BDF8");
-            SetBrush("AccentHover", isLight ? "#0369A1" : "#0EA5E9");
-            SetBrush("AccentSoft", isLight ? "#1A0284C7" : "#2238BDF8");
+            SetBrush("AccentPrimary", isLight ? "#2C7A94" : "#3898B8");
+            SetBrush("AccentHover", isLight ? "#24667C" : "#2C7A94");
+            SetBrush("AccentSoft", isLight ? "#1F3898B8" : "#283898B8");
         }
 
         private void SetBrush(string key, string hex)
@@ -1226,6 +1309,37 @@ namespace HomelabControlCenter
             }
         }
 
+        private void OpenExternalLink_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: string url } ||
+                !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return;
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                LogEvent("ERROR", $"Nie można otworzyć linku {url}: {ex.Message}");
+                ShowToast("Nie można otworzyć linku", ex.Message, true);
+            }
+        }
+
+        private void BtnCopyContactEmail_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: string email } || string.IsNullOrWhiteSpace(email))
+                return;
+            try
+            {
+                Clipboard.SetText(email);
+                ShowToast("Skopiowano e-mail", email);
+            }
+            catch (Exception ex)
+            {
+                ShowToast("Błąd kopiowania", ex.Message, true);
+            }
+        }
+
         private void Email_Click(object sender, MouseButtonEventArgs e)
         {
             if (sender is WpfTextBox tb)
@@ -1393,27 +1507,56 @@ namespace HomelabControlCenter
         private async void BtnScanNetwork_Click(object sender, RoutedEventArgs e)
         {
             BtnScanNetwork.IsEnabled = false;
+            BtnScanNetwork.Content = "Skanowanie...";
+            RefreshProgress.IsIndeterminate = false;
+            RefreshProgress.Minimum = 0;
+            RefreshProgress.Maximum = 254;
+            RefreshProgress.Value = 0;
+            RefreshProgress.Visibility = Visibility.Visible;
+
             try
             {
+                var adapter = NetworkScannerService.SelectPrimaryLanAdapter();
+                if (adapter != null)
+                {
+                    LogEvent("INFO",
+                        $"Skaner LAN: wybrano interfejs '{adapter.Name}' ({adapter.LocalIp}, brama {(string.IsNullOrEmpty(adapter.GatewayIp) ? "brak" : adapter.GatewayIp)}), podsieć {adapter.SubnetPrefix}.1–254.");
+                }
+                else
+                {
+                    LogEvent("WARN", "Skaner LAN: nie znaleziono fizycznej karty z prywatnym IPv4; odczytuję tylko ARP.");
+                }
+
                 var knownIps = new HashSet<string>(
                     Servers.Select(s => s.IpAddress.Trim()),
                     StringComparer.OrdinalIgnoreCase);
 
-                ShowToast("Skanowanie sieci", "Sprawdzam lokalną tablicę ARP i porty...");
-                var found = await NetworkScannerService.ScanLocalArpHostsAsync(knownIps);
+                var progress = new Progress<NetworkScanProgress>(p =>
+                {
+                    RefreshProgress.Maximum = Math.Max(1, p.Total);
+                    RefreshProgress.Value = p.Scanned;
+                    TxtRefreshStatus.Text = $"Skanowanie {p.SubnetLabel}... {p.Scanned}/{p.Total} | Znaleziono: {p.Found}";
+                });
+
+                var found = await NetworkScannerService.ScanLocalArpHostsAsync(knownIps, progress);
+                LogEvent("INFO", $"Skaner LAN zakończony: wykryto {found.Count} nowych hostów.");
+
                 if (found.Count == 0)
                 {
+                    TxtRefreshStatus.Text = "Skanowanie: brak nowych hostów";
                     MessageBox.Show(
-                        "Nie wykryto nowych urządzeń w lokalnej sieci (ARP).",
+                        "Nie wykryto nowych urządzeń w lokalnej podsieci.",
                         "Skanowanie sieci",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
                     return;
                 }
 
+                TxtRefreshStatus.Text = $"Wykryto {found.Count} nowych hostów";
                 var first = found[0];
+                string extraNote = found.Count > 1 ? $"\n(Łącznie wykryto: {found.Count} nowych hostów)" : string.Empty;
                 var confirm = MessageBox.Show(
-                    $"Wykryto nowy serwer:\n• IP: {first.IpAddress}\n• Host: {first.Hostname}\n• MAC: {first.MacAddress}\n• Porty: {first.OpenPortsSummary}\n• Typ: {first.DetectedOs}\n\nCzy dodać go teraz?",
+                    $"Wykryto nowy serwer:\n• IP: {first.IpAddress}\n• Host: {first.Hostname}\n• MAC: {(string.IsNullOrEmpty(first.MacAddress) ? "brak" : first.MacAddress)}\n• Porty: {first.OpenPortsSummary}\n• Typ: {first.DetectedOs}{extraNote}\n\nCzy dodać go teraz?",
                     "Wykryto nowy serwer",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
@@ -1452,11 +1595,16 @@ namespace HomelabControlCenter
             }
             catch (Exception ex)
             {
+                TxtRefreshStatus.Text = "Błąd skanowania";
+                LogEvent("ERROR", $"Skaner sieci: {ex.Message}");
                 MessageBox.Show($"Błąd podczas skanowania sieci: {ex.Message}", "Błąd", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
                 BtnScanNetwork.IsEnabled = true;
+                BtnScanNetwork.Content = "Skanuj sieć";
+                RefreshProgress.IsIndeterminate = true;
+                RefreshProgress.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -1549,16 +1697,144 @@ namespace HomelabControlCenter
 
         private void BtnBackToDashboard_Click(object sender, RoutedEventArgs e)
         {
-            if (_sshClient != null && _sshClient.IsConnected)
-            {
-                _sshClient.Disconnect();
-            }
+            DisconnectSsh();
             ShowView(ViewDashboard);
             SetActiveButton(BtnNavDashboard);
         }
 
+        private void UpdateSshConnectionUi(bool connected)
+        {
+            TxtTerminalStatus.Text = connected ? "[POŁĄCZONO]" : "[Rozłączony]";
+            if (BtnConnectSsh != null)
+            {
+                BtnConnectSsh.Content = connected ? "Rozłącz" : "Połącz SSH";
+                BtnConnectSsh.Appearance = connected ? ControlAppearance.Secondary : ControlAppearance.Primary;
+                BtnConnectSsh.SetResourceReference(Control.BackgroundProperty, connected ? "BgCard" : "AccentPrimary");
+                BtnConnectSsh.SetResourceReference(Control.BorderBrushProperty, connected ? "BorderSubtle" : "AccentPrimary");
+                BtnConnectSsh.Foreground = connected ? (Brush)FindResource("TextPrimary") : Brushes.White;
+            }
+        }
+
+        private void DisconnectSsh()
+        {
+            try
+            {
+                _activeCommandCts?.Cancel();
+                _activeSshCommand?.CancelAsync();
+            }
+            catch { }
+
+            if (_sshClient != null)
+            {
+                try
+                {
+                    if (_sshClient.IsConnected)
+                        _sshClient.Disconnect();
+                    _sshClient.Dispose();
+                }
+                catch { }
+                _sshClient = null;
+            }
+
+            UpdateSshConnectionUi(false);
+        }
+
+        private void BtnOpenExternalTerminal_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedServer == null)
+            {
+                ShowToast("Brak wybranego serwera", "Wybierz serwer z listy.", true);
+                return;
+            }
+
+            string host = _selectedServer.IpAddress.Trim();
+            string user = _selectedServer.Username.Trim();
+            if (!SshInputValidator.IsValidHostOrIp(host, out host))
+            {
+                ShowToast("Nieprawidłowy host", "Adres IP lub nazwa hosta zawiera niedozwolone znaki.", true);
+                return;
+            }
+
+            string target = string.IsNullOrWhiteSpace(user) ? host : $"{user}@{host}";
+            try
+            {
+                // Prefer Windows Terminal (wt.exe) when installed, fallback to PowerShell window.
+                var wtPsi = new ProcessStartInfo
+                {
+                    FileName = "wt.exe",
+                    UseShellExecute = false
+                };
+                wtPsi.ArgumentList.Add("ssh");
+                wtPsi.ArgumentList.Add(target);
+                Process.Start(wtPsi);
+                LogEvent("INFO", $"Otwarto zewnętrzny terminal SSH (Windows Terminal): {target}");
+                ShowToast("Otwarto Windows Terminal", target);
+            }
+            catch
+            {
+                try
+                {
+                    var psPsi = new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        UseShellExecute = true
+                    };
+                    psPsi.ArgumentList.Add("-NoExit");
+                    psPsi.ArgumentList.Add("-Command");
+                    psPsi.ArgumentList.Add($"ssh {target}");
+                    Process.Start(psPsi);
+                    LogEvent("INFO", $"Otwarto zewnętrzny terminal SSH (PowerShell): {target}");
+                    ShowToast("Otwarto PowerShell", target);
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("ERROR", $"Nie udało się uruchomić zewnętrznego terminala: {ex.Message}");
+                    ShowToast("Błąd uruchamiania terminala", ex.Message, true);
+                }
+            }
+        }
+
+        private static string StripAnsiCodes(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+                return string.Empty;
+            string cleaned = AnsiEscapeRegex.Replace(input, string.Empty);
+            cleaned = cleaned.Replace("\r\n", "\n").Replace("\r", "\n");
+            return cleaned;
+        }
+
+        private static bool IsInteractiveFullScreenCommand(string command, out string matchedTool)
+        {
+            matchedTool = string.Empty;
+            string[] tokens = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0)
+                return false;
+
+            int idx = 0;
+            if (string.Equals(tokens[idx], "sudo", StringComparison.OrdinalIgnoreCase))
+                idx++;
+            if (idx >= tokens.Length)
+                return false;
+
+            string bin = Path.GetFileName(tokens[idx]);
+            if (InteractiveFullScreenCommands.Contains(bin))
+            {
+                matchedTool = bin;
+                return true;
+            }
+            return false;
+        }
+
         private async void BtnConnectSsh_Click(object sender, RoutedEventArgs e)
         {
+            if (_sshClient != null && _sshClient.IsConnected)
+            {
+                DisconnectSsh();
+                TxtTerminalOutput.Text += "[SSH] Rozłączono sesję.\n";
+                TxtTerminalOutput.ScrollToEnd();
+                return;
+            }
+
             if (_selectedServer == null) return;
             string password = _selectedServer.Password;
 
@@ -1596,28 +1872,88 @@ namespace HomelabControlCenter
 
                     Dispatcher.Invoke(() =>
                     {
-                        TxtTerminalStatus.Text = "[POŁĄCZONO]";
+                        UpdateSshConnectionUi(true);
                         TxtTerminalOutput.Text += "[SSH] Połączono pomyślnie z " + _selectedServer.Name + "!\n\n";
+                        TxtTerminalOutput.ScrollToEnd();
                     });
                 }
                 catch (Exception ex)
                 {
                     Dispatcher.Invoke(() =>
                     {
+                        UpdateSshConnectionUi(false);
                         TxtTerminalStatus.Text = "[BŁĄD]";
                         TxtTerminalOutput.Text += "[SSH ERROR] " + ex.Message + "\n";
+                        TxtTerminalOutput.ScrollToEnd();
                     });
                 }
             });
         }
 
-        private async void TxtCommandInput_KeyDown(object sender, KeyEventArgs e)
+        private async void TxtCommandInput_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Up)
+            {
+                if (_commandHistory.Count > 0)
+                {
+                    if (_historyIndex < 0)
+                        _historyIndex = _commandHistory.Count;
+                    _historyIndex = Math.Max(0, _historyIndex - 1);
+                    TxtCommandInput.Text = _commandHistory[_historyIndex];
+                    TxtCommandInput.CaretIndex = TxtCommandInput.Text.Length;
+                }
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Down)
+            {
+                if (_commandHistory.Count > 0 && _historyIndex >= 0)
+                {
+                    _historyIndex++;
+                    if (_historyIndex >= _commandHistory.Count)
+                    {
+                        _historyIndex = _commandHistory.Count;
+                        TxtCommandInput.Clear();
+                    }
+                    else
+                    {
+                        TxtCommandInput.Text = _commandHistory[_historyIndex];
+                        TxtCommandInput.CaretIndex = TxtCommandInput.Text.Length;
+                    }
+                }
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (_activeSshCommand != null || (_activeCommandCts != null && !_activeCommandCts.IsCancellationRequested))
+                {
+                    try
+                    {
+                        _activeCommandCts?.Cancel();
+                        _activeSshCommand?.CancelAsync();
+                    }
+                    catch { }
+                    TxtTerminalOutput.Text += "^C\n";
+                    TxtTerminalOutput.ScrollToEnd();
+                    e.Handled = true;
+                }
+                return;
+            }
+
             if (e.Key == Key.Enter && !string.IsNullOrWhiteSpace(TxtCommandInput.Text))
             {
-                string cmd = TxtCommandInput.Text;
+                e.Handled = true;
+                string cmd = TxtCommandInput.Text.Trim();
+                if (_commandHistory.Count == 0 || !string.Equals(_commandHistory[^1], cmd, StringComparison.Ordinal))
+                    _commandHistory.Add(cmd);
+                _historyIndex = _commandHistory.Count;
+
                 TxtCommandInput.Clear();
                 TxtTerminalOutput.Text += "root@node:~# " + cmd + "\n";
+                TxtTerminalOutput.ScrollToEnd();
                 await RunSshCommandAsync(cmd);
             }
         }
@@ -1630,6 +1966,18 @@ namespace HomelabControlCenter
                 return string.Empty;
             }
 
+            if (IsInteractiveFullScreenCommand(command, out string tool))
+            {
+                TxtTerminalOutput.Text +=
+                    $"[INFO] Polecenie '{tool}' wymaga pełnego terminala PTY/VT100 (np. edytor lub widok pełnoekranowy).\n" +
+                    "Użyj przycisku „Otwórz w Windows Terminal” powyżej, aby uruchomić prawdziwą sesję SSH z pełną obsługą kolorów, klawiszy i Ctrl+C.\n\n";
+                TxtTerminalOutput.ScrollToEnd();
+                return string.Empty;
+            }
+
+            using var cts = new CancellationTokenSource();
+            _activeCommandCts = cts;
+
             return await Task.Run(() =>
             {
                 try
@@ -1637,20 +1985,42 @@ namespace HomelabControlCenter
                     var cmd = _sshClient.CreateCommand(command);
                     cmd.CommandTimeout = TimeSpan.FromSeconds(
                         Math.Clamp(_configuration.Ssh.TimeoutSeconds, 1, 300));
-                    string res = cmd.Execute();
+                    _activeSshCommand = cmd;
+
+                    string rawOut = cmd.Execute();
+                    string rawErr = cmd.Error ?? string.Empty;
+                    string cleaned = StripAnsiCodes(rawOut);
+                    string cleanedErr = StripAnsiCodes(rawErr);
+
+                    string combined = string.IsNullOrEmpty(cleanedErr)
+                        ? cleaned
+                        : $"{cleaned}{(cleaned.EndsWith('\n') || cleaned.Length == 0 ? "" : "\n")}[STDERR] {cleanedErr}";
+
                     Dispatcher.Invoke(() =>
                     {
-                        TxtTerminalOutput.Text += res + "\n";
+                        if (!cts.IsCancellationRequested)
+                            TxtTerminalOutput.Text += combined + (combined.EndsWith('\n') ? "" : "\n");
                         TxtTerminalOutput.ScrollToEnd();
                     });
-                    return res;
+                    return combined;
                 }
                 catch (Exception ex)
                 {
-                    Dispatcher.Invoke(() => TxtTerminalOutput.Text += "[EXEC ERROR] " + ex.Message + "\n");
+                    Dispatcher.Invoke(() =>
+                    {
+                        if (!cts.IsCancellationRequested)
+                            TxtTerminalOutput.Text += "[EXEC ERROR] " + StripAnsiCodes(ex.Message) + "\n";
+                        TxtTerminalOutput.ScrollToEnd();
+                    });
                     return string.Empty;
                 }
-            });
+                finally
+                {
+                    _activeSshCommand = null;
+                    if (ReferenceEquals(_activeCommandCts, cts))
+                        _activeCommandCts = null;
+                }
+            }, cts.Token);
         }
 
         private async void BtnRunSystemDiagnostics_Click(object sender, RoutedEventArgs e)
