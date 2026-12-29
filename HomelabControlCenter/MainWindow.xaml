@@ -184,36 +184,36 @@
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,20">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Left">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,12">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="/// " Foreground="{DynamicResource AccentPrimary}" FontSize="14" FontWeight="Bold"/>
                                     <TextBlock Text="INFRASTRUKTURA &amp; WĘZŁY" Foreground="{DynamicResource AccentPrimary}" FontSize="13" FontWeight="Bold"/>
                                 </StackPanel>
-                                <TextBlock Text="Zarządzanie serwerami i węzłami homelabu" Foreground="{DynamicResource TextPrimary}" FontSize="24" FontWeight="Black" Margin="0,4,0,0"/>
+                                <TextBlock Text="Zarządzanie serwerami i węzłami homelabu" Foreground="{DynamicResource TextPrimary}" FontSize="24" FontWeight="Black" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             </StackPanel>
-                            <StackPanel HorizontalAlignment="Right">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <TextBox x:Name="TxtHostSearch" Width="220" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}" Padding="10,7" Margin="0,0,8,0" TextChanged="TxtHostSearch_TextChanged"/>
-                                    <ComboBox x:Name="CmbHostStatus" Width="110" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="CmbHostStatus_SelectionChanged">
-                                        <ComboBoxItem Content="Wszystkie"/>
-                                        <ComboBoxItem Content="Online"/>
-                                        <ComboBoxItem Content="Offline"/>
-                                    </ComboBox>
-                                    <ui:Button x:Name="BtnScanNetwork" Content="Skanuj sieć" Appearance="Secondary" Margin="0,0,8,0" Click="BtnScanNetwork_Click" Padding="14,8"/>
-                                    <ui:Button Content="+ Dodaj Serwer" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Click="BtnAddServer_Click" Padding="18,8"/>
+                            <WrapPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBox x:Name="TxtHostSearch" Width="220" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}" Padding="10,7" Margin="0,0,8,8" TextChanged="TxtHostSearch_TextChanged"/>
+                                <ComboBox x:Name="CmbHostStatus" Width="116" SelectedIndex="0" Margin="0,0,8,8" SelectionChanged="CmbHostStatus_SelectionChanged">
+                                    <ComboBoxItem Content="Wszystkie"/>
+                                    <ComboBoxItem Content="Online"/>
+                                    <ComboBoxItem Content="Offline"/>
+                                </ComboBox>
+                                <ui:Button x:Name="BtnScanNetwork" Content="Skanuj sieć" Appearance="Secondary" Margin="0,0,8,8" Click="BtnScanNetwork_Click" Padding="14,8"/>
+                                <ui:Button Content="+ Dodaj Serwer" Appearance="Primary" Background="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource AccentPrimary}" Foreground="White" Margin="0,0,8,8" Click="BtnAddServer_Click" Padding="16,8"/>
+                                <ui:Button Content="Odśwież teraz" Appearance="Secondary" Margin="0,0,12,8" Click="BtnRefreshStatuses_Click" Padding="12,8"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                                    <ProgressBar x:Name="RefreshProgress" Width="64" Height="5" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,8,0"/>
+                                    <TextBlock x:Name="TxtRefreshStatus" Text="Gotowy" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" • auto: " Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtRefreshCountdown" Text="wyłączone" Foreground="{DynamicResource AccentPrimary}" FontSize="11" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <DockPanel>
-                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                        <ProgressBar x:Name="RefreshProgress" Width="72" Height="5" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,8,0"/>
-                                        <TextBlock x:Name="TxtRefreshStatus" Text="Gotowy" Foreground="{DynamicResource TextSecondary}" FontSize="10" VerticalAlignment="Center"/>
-                                        <TextBlock Text=" • nast. odświeżenie: " Foreground="{DynamicResource TextMuted}" FontSize="10" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="TxtRefreshCountdown" Text="auto: wyłączone" Foreground="{DynamicResource AccentPrimary}" FontSize="10" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                    <ui:Button Content="Odśwież teraz" Appearance="Secondary" HorizontalAlignment="Right" Click="BtnRefreshStatuses_Click" Padding="10,4"/>
-                                </DockPanel>
-                            </StackPanel>
-                        </DockPanel>
+                            </WrapPanel>
+                        </Grid>
                     </Border>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="4">
@@ -323,7 +323,10 @@
 
                     <DockPanel Grid.Row="0" Margin="0,0,0,15">
                         <ui:Button Content="← Powrót do listy" Appearance="Secondary" Click="BtnBackToDashboard_Click" Margin="0,0,15,0" VerticalAlignment="Center"/>
-                        <ui:Button Content="Edytuj serwer" DockPanel.Dock="Right" Appearance="Secondary" Click="BtnEditServer_Click" VerticalAlignment="Center" Padding="14,7"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:Button Content="Obudź (WoL)" Appearance="Secondary" Click="BtnWakeSelectedServer_Click" Margin="0,0,8,0" Padding="14,7"/>
+                            <ui:Button Content="Edytuj serwer" Appearance="Secondary" Click="BtnEditServer_Click" Padding="14,7"/>
+                        </StackPanel>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="TxtSelectedServerName" Text="Proxmox VE" Foreground="{DynamicResource TextPrimary}" FontSize="22" FontWeight="Bold"/>
                             <TextBlock x:Name="TxtSelectedServerIp" Text="IP: -" Foreground="{DynamicResource AccentPrimary}" FontSize="13"/>

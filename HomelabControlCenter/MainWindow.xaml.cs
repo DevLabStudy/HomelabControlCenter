@@ -280,13 +280,47 @@ namespace HomelabControlCenter
                 {
                     try
                     {
-                        using var ping = new Ping();
-                        var reply = await ping.SendPingAsync(server.IpAddress, 1500);
-                        bool online = reply.Status == IPStatus.Success;
+                        bool online = false;
+                        long? latencyMs = null;
+
+                        using (var ping = new Ping())
+                        {
+                            var reply = await ping.SendPingAsync(server.IpAddress, 1200);
+                            if (reply.Status == IPStatus.Success &&
+                                reply.Address != null &&
+                                !IPAddress.Any.Equals(reply.Address))
+                            {
+                                online = true;
+                                latencyMs = reply.RoundtripTime;
+                            }
+                        }
+
+                        if (!online)
+                        {
+                            foreach (int port in new[] { 22, 8006 })
+                            {
+                                using var tcp = new TcpClient();
+                                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                                var sw = System.Diagnostics.Stopwatch.StartNew();
+                                try
+                                {
+                                    await tcp.ConnectAsync(server.IpAddress, port, cts.Token);
+                                    sw.Stop();
+                                    online = true;
+                                    latencyMs = sw.ElapsedMilliseconds;
+                                    break;
+                                }
+                                catch
+                                {
+                                    // Port unavailable.
+                                }
+                            }
+                        }
+
                         await Dispatcher.InvokeAsync(() =>
                         {
                             server.IsOnline = online;
-                            server.LatencyMs = online ? reply.RoundtripTime : null;
+                            server.LatencyMs = online ? latencyMs : null;
                             server.StatusColor = online ? Brushes.LimeGreen : Brushes.OrangeRed;
                             server.StatusText = online ? "Online" : "Offline";
                         });
@@ -298,7 +332,7 @@ namespace HomelabControlCenter
                             server.IsOnline = false;
                             server.LatencyMs = null;
                             server.StatusColor = Brushes.OrangeRed;
-                            server.StatusText = "Błąd";
+                            server.StatusText = "Offline";
                         });
                         lock (failures)
                             failures.Add($"{server.Name}: {ex.Message}");
@@ -1424,6 +1458,12 @@ namespace HomelabControlCenter
             {
                 BtnScanNetwork.IsEnabled = true;
             }
+        }
+
+        private async void BtnWakeSelectedServer_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedServer != null)
+                await WakeServerWithFeedbackAsync(_selectedServer);
         }
 
         private async void BtnWakeCard_Click(object sender, RoutedEventArgs e)

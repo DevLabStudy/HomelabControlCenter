@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -19,7 +20,7 @@ public sealed record DiscoveredHost(
 
 public static partial class NetworkScannerService
 {
-    private static readonly int[] ProbePorts = [22, 8006, 80, 443];
+    private static readonly int[] ProbePorts = [22, 8006, 80, 443, 3389];
 
     [GeneratedRegex(@"\b((?:\d{1,3}\.){3}\d{1,3})\b")]
     private static partial Regex Ipv4Regex();
@@ -31,6 +32,9 @@ public static partial class NetworkScannerService
         ISet<string> knownIps,
         CancellationToken cancellationToken = default)
     {
+        // Active parallel /24 ICMP sweep so the OS ARP table contains all live hosts, not just the router.
+        await SweepLocalSubnetsAsync(cancellationToken);
+
         var arpEntries = await ReadArpEntriesAsync(cancellationToken);
         var candidates = arpEntries
             .Where(kv => !knownIps.Contains(kv.Key))
@@ -70,6 +74,56 @@ public static partial class NetworkScannerService
         }
 
         return results.OrderBy(h => h.IpAddress, StringComparer.Ordinal).ToList();
+    }
+
+    private static async Task SweepLocalSubnetsAsync(CancellationToken cancellationToken)
+    {
+        var prefixes = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(ni => ni.OperationalStatus == OperationalStatus.Up &&
+                         ni.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(ni => ni.GetIPProperties().UnicastAddresses)
+            .Select(ua => ua.Address)
+            .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork && IsPrivateIpv4(ip.ToString()))
+            .Select(ip =>
+            {
+                var bytes = ip.GetAddressBytes();
+                return $"{bytes[0]}.{bytes[1]}.{bytes[2]}";
+            })
+            .Distinct(StringComparer.Ordinal)
+            .Take(2)
+            .ToList();
+
+        if (prefixes.Count == 0)
+            return;
+
+        using var throttle = new SemaphoreSlim(32);
+        var tasks = new List<Task>();
+        foreach (string prefix in prefixes)
+        {
+            for (int host = 1; host <= 254; host++)
+            {
+                string targetIp = $"{prefix}.{host}";
+                tasks.Add(Task.Run(async () =>
+                {
+                    await throttle.WaitAsync(cancellationToken);
+                    try
+                    {
+                        using var ping = new Ping();
+                        await ping.SendPingAsync(targetIp, 300);
+                    }
+                    catch
+                    {
+                        // Host unreachable or ICMP blocked.
+                    }
+                    finally
+                    {
+                        throttle.Release();
+                    }
+                }, cancellationToken));
+            }
+        }
+
+        await Task.WhenAll(tasks);
     }
 
     private static async Task<Dictionary<string, string>> ReadArpEntriesAsync(CancellationToken cancellationToken)

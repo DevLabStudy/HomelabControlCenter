@@ -110,7 +110,7 @@ public sealed class ServerNode : INotifyPropertyChanged
         set => SetField(ref _statusText, value);
     }
 
-    public string LatencyText => LatencyMs.HasValue ? $"{LatencyMs} ms" : "-- ms";
+    public string LatencyText => LatencyMs.HasValue ? $"{LatencyMs} ms" : "—";
     public string HasSavedPasswordText => RememberPassword ? "w pamięci" : "nie";
 
     public event PropertyChangedEventHandler? PropertyChanged;
