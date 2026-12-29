@@ -4,7 +4,7 @@
 #endif
 
 #define AppName "Homelab Control Center"
-#define AppVersion "1.6.2"
+#define AppVersion "1.6.3"
 #define AppPublisher "DevLabStudy"
 #define AppExeName "HomelabControlCenter.exe"
 #define AppIdGuid "B1A2F8C0-4D0A-4C92-9D30-0B17CC000001"
