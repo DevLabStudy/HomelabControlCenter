@@ -890,7 +890,7 @@
                                     <DockPanel Margin="0,0,0,14">
                                         <TextBlock Text="Ekosystem DevLabStudy" Foreground="{DynamicResource TextPrimary}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
                                         <Border DockPanel.Dock="Right" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Right">
-                                            <TextBlock x:Name="TxtContactAppVersion" Text="v1.6.4" Foreground="{DynamicResource TextPrimary}" FontSize="11" FontWeight="Bold"/>
+                                            <TextBlock x:Name="TxtContactAppVersion" Text="v1.6.5" Foreground="{DynamicResource TextPrimary}" FontSize="11" FontWeight="Bold"/>
                                         </Border>
                                     </DockPanel>
 

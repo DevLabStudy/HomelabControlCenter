@@ -10,6 +10,7 @@ public sealed class ServerNode : INotifyPropertyChanged
     private string _ipAddress = string.Empty;
     private string _username = string.Empty;
     private string _type = "Server";
+    private string _osDisplayName = string.Empty;
     private string _macAddress = string.Empty;
     private bool _rememberPassword;
     private bool _isOnline;
@@ -45,6 +46,16 @@ public sealed class ServerNode : INotifyPropertyChanged
         }
     }
 
+    public string OsDisplayName
+    {
+        get => _osDisplayName;
+        set
+        {
+            if (SetField(ref _osDisplayName, value))
+                OnPropertyChanged(nameof(OsBadge));
+        }
+    }
+
     public string Password { get; set; } = string.Empty;
     public string MacAddress
     {
@@ -62,6 +73,9 @@ public sealed class ServerNode : INotifyPropertyChanged
     {
         get
         {
+            if (!string.IsNullOrWhiteSpace(OsDisplayName))
+                return OsDisplayName;
+
             string combined = $"{Type} {Name}".ToLowerInvariant();
             if (combined.Contains("router") || combined.Contains("mikrotik") || combined.Contains("gateway")) return "ROUTER";
             if (combined.Contains("proxmox") || combined.Contains("pve")) return "PROXMOX";

@@ -22,6 +22,7 @@ public sealed class ServerConfiguration
     public string IpAddress { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
     public string Type { get; set; } = "Server";
+    public string OsDisplayName { get; set; } = string.Empty;
     public string MacAddress { get; set; } = string.Empty;
 }
 

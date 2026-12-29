@@ -924,7 +924,9 @@ namespace HomelabControlCenter
                         Name = server.Name,
                         IpAddress = server.IpAddress,
                         Username = server.Username,
-                        Type = server.Type
+                        Type = server.Type,
+                        OsDisplayName = server.OsDisplayName,
+                        MacAddress = server.MacAddress
                     });
                 }
                 TxtOrbitApiUrl.Text = imported.Orbit.ApiUrl;
@@ -1099,6 +1101,7 @@ namespace HomelabControlCenter
                         IpAddress = server.IpAddress,
                         Username = server.Username,
                         Type = server.Type,
+                        OsDisplayName = server.OsDisplayName,
                         MacAddress = server.MacAddress
                     });
                 }
@@ -1153,6 +1156,7 @@ namespace HomelabControlCenter
                     IpAddress = server.IpAddress,
                     Username = server.Username,
                     Type = server.Type,
+                    OsDisplayName = server.OsDisplayName,
                     MacAddress = server.MacAddress
                 }).ToList(),
                 Orbit = new OrbitConfiguration
@@ -1931,10 +1935,20 @@ namespace HomelabControlCenter
                     _sshClient.ConnectionInfo.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
                     _sshClient.Connect();
 
+                    string detectedOs = DetectRemoteOsDisplayName(_sshClient);
+                    ServerNode? connectedServer = _selectedServer;
+
                     Dispatcher.Invoke(() =>
                     {
                         UpdateSshConnectionUi(true);
-                        TxtTerminalOutput.Text += "[SSH] Połączono pomyślnie z " + _selectedServer.Name + "!\n\n";
+                        if (connectedServer != null && !string.IsNullOrWhiteSpace(detectedOs) &&
+                            !string.Equals(connectedServer.OsDisplayName, detectedOs, StringComparison.Ordinal))
+                        {
+                            connectedServer.OsDisplayName = detectedOs;
+                            _ = SaveCurrentConfigurationAsync(persistImmediately: true);
+                        }
+                        TxtTerminalOutput.Text += "[SSH] Połączono pomyślnie z " + _selectedServer.Name +
+                            (string.IsNullOrWhiteSpace(detectedOs) ? string.Empty : $" ({detectedOs})") + "!\n\n";
                         TxtTerminalOutput.ScrollToEnd();
                     });
                 }
@@ -1949,6 +1963,82 @@ namespace HomelabControlCenter
                     });
                 }
             });
+        }
+
+        private static string DetectRemoteOsDisplayName(SshClient client)
+        {
+            try
+            {
+                using var cmd = client.CreateCommand(
+                    "sh -c 'if command -v pveversion >/dev/null 2>&1; then pveversion 2>/dev/null; fi; " +
+                    "if [ -r /etc/os-release ]; then . /etc/os-release 2>/dev/null; printf \"%s|%s|%s\\n\" \"$NAME\" \"$VERSION_ID\" \"$PRETTY_NAME\"; fi'");
+                cmd.CommandTimeout = TimeSpan.FromSeconds(4);
+                string output = cmd.Execute();
+                return ParseRemoteOsDisplayName(output);
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private static string ParseRemoteOsDisplayName(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output))
+                return string.Empty;
+
+            string[] lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (string line in lines)
+            {
+                if (line.StartsWith("pve-manager/", StringComparison.OrdinalIgnoreCase))
+                {
+                    string[] parts = line.Split('/');
+                    if (parts.Length >= 2)
+                    {
+                        string[] verSegments = parts[1].Split('.');
+                        if (verSegments.Length >= 2)
+                            return $"Proxmox VE {verSegments[0]}.{verSegments[1]}";
+                        if (verSegments.Length == 1 && !string.IsNullOrWhiteSpace(verSegments[0]))
+                            return $"Proxmox VE {verSegments[0]}";
+                    }
+                    return "Proxmox VE";
+                }
+            }
+
+            foreach (string line in lines)
+            {
+                if (!line.Contains('|'))
+                    continue;
+
+                string[] fields = line.Split('|');
+                string rawName = fields.Length > 0 ? fields[0].Trim() : string.Empty;
+                string versionId = fields.Length > 1 ? fields[1].Trim() : string.Empty;
+                string prettyName = fields.Length > 2 ? fields[2].Trim() : string.Empty;
+
+                if (!string.IsNullOrWhiteSpace(rawName))
+                {
+                    string shortName = rawName
+                        .Replace(" GNU/Linux", string.Empty, StringComparison.OrdinalIgnoreCase)
+                        .Replace(" Linux", string.Empty, StringComparison.OrdinalIgnoreCase)
+                        .Trim();
+
+                    if (!string.IsNullOrWhiteSpace(versionId))
+                    {
+                        string[] verParts = versionId.Split('.');
+                        string shortVersion = verParts.Length >= 2 && shortName.Equals("Ubuntu", StringComparison.OrdinalIgnoreCase)
+                            ? $"{verParts[0]}.{verParts[1]}"
+                            : versionId;
+                        return $"{shortName} {shortVersion}";
+                    }
+
+                    return shortName;
+                }
+
+                if (!string.IsNullOrWhiteSpace(prettyName))
+                    return prettyName;
+            }
+
+            return string.Empty;
         }
 
         private async void TxtCommandInput_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -2087,7 +2177,7 @@ namespace HomelabControlCenter
         private async void BtnRunSystemDiagnostics_Click(object sender, RoutedEventArgs e)
         {
             BtnRunSystemDiagnostics.IsEnabled = false;
-            TxtDiagnosticsOutput.Text = "[DIAGNOSTYKA] Skanowanie podzespołów WMI w formacie AIDA64 (Lp.)...\n\n";
+            TxtDiagnosticsOutput.Text = "[DIAGNOSTYKA] Skanowanie podzespołów WMI...\n\n";
 
             try
             {
@@ -2095,148 +2185,174 @@ namespace HomelabControlCenter
                 {
                     StringBuilder report = new StringBuilder();
                     report.AppendLine("=== KOMPLEKSOWY RAPORT DIAGNOSTYCZNY SYSTEMU ===");
-                    report.AppendLine("Data generowania: " + DateTime.Now);
+                    report.AppendLine("Data generowania: " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
                     report.AppendLine();
-                    int lp = 1;
 
                     try
                     {
-                    report.AppendLine(lp++ + ". Podsumowanie systemu operacyjnego:");
-                    report.AppendLine("    " + lp++ + ". Nazwa komputera: " + Environment.MachineName);
-                    report.AppendLine("    " + lp++ + ". Zalogowany użytkownik: " + Environment.UserName);
-                    report.AppendLine("    " + lp++ + ". Wersja systemu OS: " + Environment.OSVersion);
-                    report.AppendLine("    " + lp++ + ". Katalog systemowy: " + Environment.SystemDirectory);
-                    report.AppendLine("    " + lp++ + ". Liczba procesorów logicznych: " + Environment.ProcessorCount);
-                    report.AppendLine("    " + lp++ + ". Czas pracy systemu: " + FormatDuration(TimeSpan.FromMilliseconds(Environment.TickCount64)));
-                    report.AppendLine("    " + lp++ + ". Wersja 64-bit: " + Environment.Is64BitOperatingSystem);
-                    report.AppendLine();
+                        string osCaption = Environment.OSVersion.ToString();
+                        string osBuild = string.Empty;
+                        string osLastBoot = "Brak danych";
+                        long totalVisibleMemoryKb = 0;
+                        long freePhysicalMemoryKb = 0;
 
-                    report.AppendLine(lp++ + ". Pamięć systemowa i uruchomienie:");
-                    using (var searcher = new ManagementObjectSearcher("select TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime,BuildNumber from Win32_OperatingSystem"))
-                    {
-                        foreach (var obj in searcher.Get())
+                        using (var searcher = new ManagementObjectSearcher("select Caption,TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime,BuildNumber from Win32_OperatingSystem"))
                         {
-                            report.AppendLine("    " + lp++ + ". Pamięć dostępna dla systemu: " + FormatBytes(ReadInt64(obj["TotalVisibleMemorySize"]) * 1024));
-                            report.AppendLine("    " + lp++ + ". Pamięć wolna: " + FormatBytes(ReadInt64(obj["FreePhysicalMemory"]) * 1024));
-                            report.AppendLine("    " + lp++ + ". Numer kompilacji Windows: " + Value(obj["BuildNumber"]));
-                            report.AppendLine("    " + lp++ + ". Ostatnie uruchomienie: " + Value(obj["LastBootUpTime"]));
-                        }
-                    }
-                    report.AppendLine();
-
-                    report.AppendLine(lp++ + ". Procesor (CPU):");
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_Processor"))
-                    {
-                        foreach (var obj in searcher.Get())
-                        {
-                            report.AppendLine("    " + lp++ + ". Model: " + obj["Name"]);
-                            report.AppendLine("    " + lp++ + ". Producent: " + obj["Manufacturer"]);
-                            report.AppendLine("    " + lp++ + ". Liczba rdzeni fizycznych: " + obj["NumberOfCores"]);
-                            report.AppendLine("    " + lp++ + ". Liczba wątków logicznych: " + obj["NumberOfLogicalProcessors"]);
-                            report.AppendLine("    " + lp++ + ". Maksymalne taktowanie: " + obj["MaxClockSpeed"] + " MHz");
-                            report.AppendLine("    " + lp++ + ". Architektura: " + obj["Architecture"]);
-                        }
-                    }
-                    report.AppendLine();
-
-                    report.AppendLine(lp++ + ". Płyta główna i BIOS:");
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_BaseBoard"))
-                    {
-                        foreach (var obj in searcher.Get())
-                        {
-                            report.AppendLine("    " + lp++ + ". Producent płyty: " + obj["Manufacturer"]);
-                            report.AppendLine("    " + lp++ + ". Model/Produkt: " + obj["Product"]);
-                            report.AppendLine("    " + lp++ + ". Numer seryjny: " + obj["SerialNumber"]);
-                        }
-                    }
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_BIOS"))
-                    {
-                        foreach (var obj in searcher.Get())
-                        {
-                            report.AppendLine("    " + lp++ + ". Wersja BIOS: " + obj["SMBIOSBIOSVersion"]);
-                            report.AppendLine("    " + lp++ + ". Data wydania BIOS: " + obj["ReleaseDate"]);
-                        }
-                    }
-                    report.AppendLine();
-
-                    report.AppendLine(lp++ + ". Pamięć operacyjna (RAM):");
-                    long totalRam = 0;
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_PhysicalMemory"))
-                    {
-                        foreach (var obj in searcher.Get())
-                        {
-                            long capacity = ReadInt64(obj["Capacity"]);
-                            totalRam += capacity;
-                            report.AppendLine("    " + lp++ + ". Moduł RAM: " + FormatBytes(capacity) + " (" + Value(obj["Speed"]) + " MHz) - " + Value(obj["Manufacturer"]));
-                            report.AppendLine("    " + lp++ + ". Numer seryjny RAM: " + Value(obj["SerialNumber"]));
-                        }
-                    }
-                    report.AppendLine("    " + lp++ + ". Całkowita pamięć RAM: " + FormatBytes(totalRam));
-                    report.AppendLine();
-
-                    report.AppendLine(lp++ + ". Karta graficzna (GPU):");
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_VideoController"))
-                    {
-                        foreach (var obj in searcher.Get())
-                        {
-                            long adapterRam = 0;
-                            try { adapterRam = Convert.ToInt64(obj["AdapterRAM"]); } catch { }
-                            report.AppendLine("    " + lp++ + ". Model GPU: " + obj["Name"]);
-                            report.AppendLine("    " + lp++ + ". Sterownik: " + obj["DriverVersion"]);
-                            if (adapterRam > 0)
+                            foreach (var obj in searcher.Get())
                             {
-                                report.AppendLine("    " + lp++ + ". VRAM: " + (adapterRam / (1024 * 1024 * 1024)) + " GB");
+                                string caption = obj["Caption"]?.ToString()?.Trim() ?? string.Empty;
+                                if (!string.IsNullOrWhiteSpace(caption))
+                                    osCaption = caption;
+                                osBuild = Value(obj["BuildNumber"]);
+                                totalVisibleMemoryKb = ReadInt64(obj["TotalVisibleMemorySize"]);
+                                freePhysicalMemoryKb = ReadInt64(obj["FreePhysicalMemory"]);
+                                osLastBoot = FormatWmiDate(obj["LastBootUpTime"], includeTime: true);
                             }
                         }
-                    }
-                    report.AppendLine();
 
-                    report.AppendLine(lp++ + ". Dyski i pamięć masowa:");
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_DiskDrive"))
-                    {
-                        foreach (var obj in searcher.Get())
-                        {
-                            long size = ReadInt64(obj["Size"]);
-                            report.AppendLine("    " + lp++ + ". Dysk: " + Value(obj["Model"]) + " (" + FormatBytes(size) + ") - Interfejs: " + Value(obj["InterfaceType"]) + ", Firmware: " + Value(obj["FirmwareRevision"]));
-                            report.AppendLine("    " + lp++ + ". Numer seryjny dysku: " + Value(obj["SerialNumber"]));
-                        }
-                    }
-                    report.AppendLine();
+                        report.AppendLine("Podsumowanie systemu operacyjnego:");
+                        report.AppendLine("    • Nazwa komputera: " + Environment.MachineName);
+                        report.AppendLine("    • Zalogowany użytkownik: " + Environment.UserName);
+                        report.AppendLine("    • System operacyjny: " + osCaption);
+                        if (!string.IsNullOrWhiteSpace(osBuild) && osBuild != "Brak danych")
+                            report.AppendLine("    • Numer kompilacji Windows: " + osBuild);
+                        report.AppendLine("    • Katalog systemowy: " + Environment.SystemDirectory);
+                        report.AppendLine("    • Liczba procesorów logicznych: " + Environment.ProcessorCount);
+                        report.AppendLine("    • Czas pracy systemu: " + FormatDuration(TimeSpan.FromMilliseconds(Environment.TickCount64)));
+                        report.AppendLine("    • Wersja 64-bit: " + (Environment.Is64BitOperatingSystem ? "Tak" : "Nie"));
+                        report.AppendLine();
 
-                    report.AppendLine(lp++ + ". Woluminy i miejsce na dyskach:");
-                    foreach (DriveInfo drive in DriveInfo.GetDrives())
-                    {
-                        try
-                        {
-                            if (!drive.IsReady) continue;
-                            report.AppendLine("    " + lp++ + ". " + drive.Name + " [" + drive.DriveFormat + "]: " +
-                                FormatBytes(drive.TotalSize) + " łącznie, " + FormatBytes(drive.AvailableFreeSpace) + " wolne");
-                        }
-                        catch (IOException ex)
-                        {
-                            report.AppendLine("    " + lp++ + ". " + drive.Name + ": niedostępny (" + ex.Message + ")");
-                        }
-                    }
-                    report.AppendLine();
+                        report.AppendLine("Pamięć systemowa i uruchomienie:");
+                        report.AppendLine("    • Pamięć dostępna dla systemu: " + FormatBytes(totalVisibleMemoryKb * 1024));
+                        report.AppendLine("    • Pamięć wolna: " + FormatBytes(freePhysicalMemoryKb * 1024));
+                        report.AppendLine("    • Ostatnie uruchomienie: " + osLastBoot);
+                        report.AppendLine();
 
-                    report.AppendLine(lp++ + ". Interfejsy sieciowe:");
-                    using (var searcher = new ManagementObjectSearcher("select * from Win32_NetworkAdapterConfiguration where IPEnabled = True"))
-                    {
-                        foreach (var obj in searcher.Get())
+                        report.AppendLine("Procesor (CPU):");
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_Processor"))
                         {
-                            report.AppendLine("    " + lp++ + ". Adapter: " + Value(obj["Description"]));
-                            string[]? ipAddresses = obj["IPAddress"] as string[];
-                            if (ipAddresses != null)
+                            foreach (var obj in searcher.Get())
                             {
-                                foreach (string ipAddress in ipAddresses)
-                                    report.AppendLine("    " + lp++ + ". Adres IP: " + ipAddress);
+                                report.AppendLine("    • Model: " + Value(obj["Name"]));
+                                report.AppendLine("    • Producent: " + Value(obj["Manufacturer"]));
+                                report.AppendLine("    • Liczba rdzeni fizycznych: " + Value(obj["NumberOfCores"]));
+                                report.AppendLine("    • Liczba wątków logicznych: " + Value(obj["NumberOfLogicalProcessors"]));
+                                report.AppendLine("    • Maksymalne taktowanie: " + Value(obj["MaxClockSpeed"]) + " MHz");
+                                report.AppendLine("    • Architektura: " + MapCpuArchitecture(obj["Architecture"]));
                             }
-                            string[]? gateways = obj["DefaultIPGateway"] as string[];
-                            if (gateways != null)
-                                report.AppendLine("    " + lp++ + ". Brama: " + string.Join(", ", gateways));
-                            report.AppendLine("    " + lp++ + ". DNS: " + string.Join(", ", (obj["DNSServerSearchOrder"] as string[]) ?? Array.Empty<string>()));
                         }
-                    }
+                        report.AppendLine();
+
+                        report.AppendLine("Płyta główna i BIOS:");
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_BaseBoard"))
+                        {
+                            foreach (var obj in searcher.Get())
+                            {
+                                report.AppendLine("    • Producent płyty: " + Value(obj["Manufacturer"]));
+                                report.AppendLine("    • Model/Produkt: " + Value(obj["Product"]));
+                                report.AppendLine("    • Numer seryjny: " + Value(obj["SerialNumber"]));
+                            }
+                        }
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_BIOS"))
+                        {
+                            foreach (var obj in searcher.Get())
+                            {
+                                report.AppendLine("    • Wersja BIOS: " + Value(obj["SMBIOSBIOSVersion"]));
+                                report.AppendLine("    • Data wydania BIOS: " + FormatWmiDate(obj["ReleaseDate"], includeTime: false));
+                            }
+                        }
+                        report.AppendLine();
+
+                        report.AppendLine("Pamięć operacyjna (RAM):");
+                        long totalRam = 0;
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_PhysicalMemory"))
+                        {
+                            foreach (var obj in searcher.Get())
+                            {
+                                long capacity = ReadInt64(obj["Capacity"]);
+                                totalRam += capacity;
+                                report.AppendLine("    • Moduł RAM: " + FormatBytes(capacity) + " (" + Value(obj["Speed"]) + " MHz) - " + Value(obj["Manufacturer"]));
+                                report.AppendLine("    • Numer seryjny RAM: " + Value(obj["SerialNumber"]));
+                            }
+                        }
+                        report.AppendLine("    • Całkowita pamięć RAM: " + FormatBytes(totalRam));
+                        report.AppendLine();
+
+                        report.AppendLine("Karta graficzna (GPU):");
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_VideoController"))
+                        {
+                            foreach (var obj in searcher.Get())
+                            {
+                                string gpuName = Value(obj["Name"]);
+                                long vramBytes = GetGpuMemoryBytesFromRegistry(gpuName);
+                                if (vramBytes <= 0)
+                                {
+                                    try { vramBytes = Convert.ToInt64(obj["AdapterRAM"]); } catch { }
+                                }
+                                report.AppendLine("    • Model GPU: " + gpuName);
+                                report.AppendLine("    • Sterownik: " + Value(obj["DriverVersion"]));
+                                if (vramBytes > 0)
+                                {
+                                    double vramGb = vramBytes / (1024.0 * 1024.0 * 1024.0);
+                                    string vramText = Math.Abs(vramGb - Math.Round(vramGb)) < 0.05
+                                        ? $"{Math.Round(vramGb):0} GB"
+                                        : $"{vramGb:0.0} GB";
+                                    report.AppendLine("    • VRAM: " + vramText);
+                                }
+                            }
+                        }
+                        report.AppendLine();
+
+                        report.AppendLine("Dyski i pamięć masowa:");
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_DiskDrive"))
+                        {
+                            foreach (var obj in searcher.Get())
+                            {
+                                long size = ReadInt64(obj["Size"]);
+                                report.AppendLine("    • Dysk: " + Value(obj["Model"]) + " (" + FormatBytes(size) + ") - Interfejs: " + Value(obj["InterfaceType"]) + ", Firmware: " + Value(obj["FirmwareRevision"]));
+                                report.AppendLine("    • Numer seryjny dysku: " + Value(obj["SerialNumber"]));
+                            }
+                        }
+                        report.AppendLine();
+
+                        report.AppendLine("Woluminy i miejsce na dyskach:");
+                        foreach (DriveInfo drive in DriveInfo.GetDrives())
+                        {
+                            try
+                            {
+                                if (!drive.IsReady) continue;
+                                report.AppendLine("    • " + drive.Name + " [" + drive.DriveFormat + "]: " +
+                                    FormatBytes(drive.TotalSize) + " łącznie, " + FormatBytes(drive.AvailableFreeSpace) + " wolne");
+                            }
+                            catch (IOException ex)
+                            {
+                                report.AppendLine("    • " + drive.Name + ": niedostępny (" + ex.Message + ")");
+                            }
+                        }
+                        report.AppendLine();
+
+                        report.AppendLine("Interfejsy sieciowe:");
+                        using (var searcher = new ManagementObjectSearcher("select * from Win32_NetworkAdapterConfiguration where IPEnabled = True"))
+                        {
+                            foreach (var obj in searcher.Get())
+                            {
+                                report.AppendLine("    • Adapter: " + Value(obj["Description"]));
+                                string[]? ipAddresses = obj["IPAddress"] as string[];
+                                if (ipAddresses != null && ipAddresses.Length > 0)
+                                {
+                                    foreach (string ipAddress in ipAddresses)
+                                        report.AppendLine("        ◦ Adres IP: " + ipAddress);
+                                }
+                                string[]? gateways = obj["DefaultIPGateway"] as string[];
+                                if (gateways != null && gateways.Length > 0)
+                                    report.AppendLine("        ◦ Brama: " + string.Join(", ", gateways));
+                                string[]? dnsServers = obj["DNSServerSearchOrder"] as string[];
+                                string dnsText = dnsServers != null && dnsServers.Length > 0
+                                    ? string.Join(", ", dnsServers)
+                                    : "—";
+                                report.AppendLine("        ◦ DNS: " + dnsText);
+                            }
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -2254,6 +2370,97 @@ namespace HomelabControlCenter
             finally
             {
                 BtnRunSystemDiagnostics.IsEnabled = true;
+            }
+        }
+
+        private static string FormatWmiDate(object? raw, bool includeTime)
+        {
+            string text = raw?.ToString()?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(text))
+                return "Brak danych";
+
+            try
+            {
+                DateTime dt = ManagementDateTimeConverter.ToDateTime(text);
+                return dt.ToString(includeTime ? "dd.MM.yyyy HH:mm" : "dd.MM.yyyy");
+            }
+            catch
+            {
+                return text;
+            }
+        }
+
+        private static string MapCpuArchitecture(object? raw)
+        {
+            if (raw == null)
+                return "Brak danych";
+
+            return raw.ToString()?.Trim() switch
+            {
+                "0" => "x86",
+                "1" => "MIPS",
+                "2" => "Alpha",
+                "3" => "PowerPC",
+                "5" => "ARM",
+                "6" => "Itanium (ia64)",
+                "9" => "x64 (AMD64)",
+                "12" => "ARM64",
+                var other => string.IsNullOrWhiteSpace(other) ? "Brak danych" : other
+            };
+        }
+
+        private static long GetGpuMemoryBytesFromRegistry(string gpuName)
+        {
+            try
+            {
+                using var baseKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+                if (baseKey == null)
+                    return 0;
+
+                long fallbackMax = 0;
+                foreach (string subKeyName in baseKey.GetSubKeyNames())
+                {
+                    if (!subKeyName.All(char.IsDigit))
+                        continue;
+
+                    using var subKey = baseKey.OpenSubKey(subKeyName);
+                    if (subKey == null)
+                        continue;
+
+                    object? rawMem = subKey.GetValue("HardwareInformation.qwMemorySize");
+                    long memBytes = rawMem switch
+                    {
+                        long l => l,
+                        int i => i,
+                        byte[] bytes when bytes.Length >= 8 => BitConverter.ToInt64(bytes, 0),
+                        byte[] bytes when bytes.Length == 4 => BitConverter.ToUInt32(bytes, 0),
+                        _ => 0
+                    };
+                    if (memBytes <= 0)
+                        continue;
+
+                    string driverDesc = subKey.GetValue("DriverDesc")?.ToString() ?? string.Empty;
+                    string adapterString = subKey.GetValue("HardwareInformation.AdapterString")?.ToString() ?? string.Empty;
+
+                    if (!string.IsNullOrWhiteSpace(gpuName) &&
+                        (string.Equals(driverDesc, gpuName, StringComparison.OrdinalIgnoreCase) ||
+                         driverDesc.Contains(gpuName, StringComparison.OrdinalIgnoreCase) ||
+                         gpuName.Contains(driverDesc, StringComparison.OrdinalIgnoreCase) ||
+                         adapterString.Contains(gpuName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return memBytes;
+                    }
+
+                    if (memBytes > fallbackMax)
+                        fallbackMax = memBytes;
+                }
+
+                return fallbackMax;
+            }
+            catch
+            {
+                return 0;
             }
         }
 
